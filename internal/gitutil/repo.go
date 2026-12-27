@@ -182,6 +182,33 @@ func (r *Repo) DeleteBranch(name string) error {
 	return err
 }
 
+// RemoteBranchExists reports whether name exists on the remote.
+func (r *Repo) RemoteBranchExists(remote, name string) (bool, error) {
+	out, err := r.git("ls-remote", "--heads", remote, name)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+// DeleteRemoteBranch deletes name on the remote with `git push
+// --delete`. A branch that is not on the remote is a no-op, so the
+// cleanup stays usable when the branch was never pushed. A remote that
+// cannot be reached returns an error.
+func (r *Repo) DeleteRemoteBranch(remote, name string) error {
+	exists, err := r.RemoteBranchExists(remote, name)
+	if err != nil {
+		return fmt.Errorf("check %s on remote %s: %w", name, remote, err)
+	}
+	if !exists {
+		return nil
+	}
+	if _, err := r.git("push", remote, "--delete", name); err != nil {
+		return fmt.Errorf("delete %s on remote %s: %w", name, remote, err)
+	}
+	return nil
+}
+
 // EnsureGitignoreEntry appends entry to the top-level .gitignore when no
 // line equals it. It returns whether the file changed.
 func (r *Repo) EnsureGitignoreEntry(entry string) (bool, error) {

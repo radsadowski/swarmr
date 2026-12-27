@@ -83,6 +83,13 @@ type Model struct {
 	createBranches  []string
 	createBranchIdx int
 
+	pickOpen     bool
+	pickKind     int
+	pickQuery    string
+	pickChoices  []string
+	pickFiltered []int
+	pickCursor   int
+
 	killIndex  int
 	killTarget string
 	gcItems    []gc.Item
@@ -302,6 +309,9 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch m.mode {
 	case modeCreate:
+		if m.pickOpen {
+			return m.pickerKey(key)
+		}
 		switch key {
 		case "enter":
 			return m.submitCreate()
@@ -407,7 +417,11 @@ func (m Model) View() tea.View {
 	case modeInspect:
 		body = m.renderInspect(bodyHeight)
 	case modeCreate:
-		body = m.renderCreateForm(bodyHeight)
+		if m.pickOpen {
+			body = m.renderPicker(bodyHeight)
+		} else {
+			body = m.renderCreateForm(bodyHeight)
+		}
 	case modePrompt:
 		body = m.renderPromptForm(bodyHeight)
 	case modeFilter:
@@ -446,7 +460,10 @@ func (m Model) View() tea.View {
 func (m Model) footer() string {
 	switch m.mode {
 	case modeCreate:
-		return m.theme.dim.Render("name + Enter create · Esc cancel")
+		if m.pickOpen {
+			return m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel")
+		}
+		return m.theme.dim.Render("name/desc text · ↑↓ field · type to pick project/base · Enter create · Esc cancel")
 	case modePrompt:
 		return m.theme.dim.Render("text + Enter send · Esc cancel")
 	case modeFilter:

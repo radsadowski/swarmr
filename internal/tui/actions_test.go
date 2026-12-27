@@ -314,6 +314,19 @@ func TestFormsRenderInput(t *testing.T) {
 	}
 }
 
+// distinctQuery returns a substring of a that does not fuzzy-match b.
+func distinctQuery(a, b string) string {
+	for width := 6; width >= 3; width-- {
+		for i := 0; i+width <= len(a); i++ {
+			q := a[i : i+width]
+			if _, ok := fuzzyScore(q, b); !ok {
+				return q
+			}
+		}
+	}
+	return a
+}
+
 func containsGCManifest(items []gc.Item, slug string) bool {
 	for _, it := range items {
 		if it.Kind == gc.ManifestKind && strings.Contains(it.Label, slug) {
@@ -363,54 +376,82 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	if len(mm.createProjects) != 2 {
 		t.Fatalf("project choices = %v, want both repos", mm.createProjects)
 	}
-	if mm.createProjects[0] != repoB {
-		t.Errorf("dashboard project must be first: %v", mm.createProjects)
-	}
 
-	// Move to the project field (name -> desc -> project) and cycle to repoA.
-	m3, _ := mm.createFieldMove(1)
+	// Land on the project field and type: the picker opens seeded with
+	// the typed character (fzf-style).
+	m3, _ := mm.createFieldMove(1) // desc
 	mm = m3.(Model)
-	if mm.createField != fieldDesc {
-		t.Fatalf("field = %d, want desc", mm.createField)
-	}
-	m3b, _ := mm.createFieldMove(1)
-	mm = m3b.(Model)
-	if mm.createField != fieldProject {
-		t.Fatalf("field = %d, want project", mm.createField)
-	}
-	m4, _ := mm.createProjectCycle(1)
+	m4, _ := mm.createFieldMove(1) // project
 	mm = m4.(Model)
+	// Temp-dir names are random; find a 4-char substring of repoA's path
+	// that cannot match repoB, so the filter is deterministic.
+	suffix := distinctQuery(repoA, repoB)
+	var m5 tea.Model
+	for _, r := range suffix {
+		m5, _ = mm.createFormKey(tea.KeyPressMsg{}, string(r))
+		mm = m5.(Model)
+	}
+	if !mm.pickOpen {
+		t.Fatal("typing on the project field must open the picker")
+	}
+	if mm.pickQuery != suffix || len(mm.pickFiltered) != 1 {
+		t.Fatalf("query=%q filtered=%v", mm.pickQuery, mm.pickFiltered)
+	}
+	if got := mm.pickChoices[mm.pickFiltered[0]]; got != repoA {
+		t.Errorf("filtered choice = %s, want repoA", got)
+	}
+	m6, _ := mm.pickerSelect()
+	mm = m6.(Model)
+	if mm.pickOpen {
+		t.Fatal("select must close the picker")
+	}
 	if mm.createProjects[mm.createProjIndex] != repoA {
-		t.Errorf("cycling must reach repoA")
+		t.Errorf("project choice = %s, want repoA", mm.createProjectLabel())
 	}
 	// Branches reloaded for repoA: default first, then feature.
 	if len(mm.createBranches) != 2 || mm.createBranches[0] != "main" || mm.createBranches[1] != "feature" {
 		t.Errorf("branches = %v", mm.createBranches)
 	}
 
-	// Base field: cycle to feature.
-	m5, _ := mm.createFieldMove(1)
-	mm = m5.(Model)
-	m6, _ := mm.createBranchCycle(1)
-	mm = m6.(Model)
+	// Base field: open the picker by typing, pick feature.
+	m7, _ := mm.createFieldMove(1) // base
+	mm = m7.(Model)
+	m8, _ := mm.createFormKey(tea.KeyPressMsg{}, "f")
+	mm = m8.(Model)
+	if !mm.pickOpen || len(mm.pickFiltered) != 1 || mm.pickChoices[mm.pickFiltered[0]] != "feature" {
+		t.Fatalf("base picker wrong: open=%v filtered=%v", mm.pickOpen, mm.pickFiltered)
+	}
+	m9, _ := mm.pickerSelect()
+	mm = m9.(Model)
 	if mm.createBranches[mm.createBranchIdx] != "feature" {
 		t.Errorf("base choice = %s", mm.createBranchLabel())
 	}
 
+	// Esc on the picker cancels without changing the choice.
+	m10, _ := mm.createFormKey(tea.KeyPressMsg{}, "z")
+	mm = m10.(Model)
+	if !mm.pickOpen {
+		t.Fatal("typing must reopen the picker")
+	}
+	m11, _ := mm.pickerKey("esc")
+	mm = m11.(Model)
+	if mm.pickOpen || mm.createBranches[mm.createBranchIdx] != "feature" {
+		t.Errorf("esc must cancel cleanly (open=%v choice=%s)", mm.pickOpen, mm.createBranchLabel())
+	}
+
 	// Back to name, fill name + desc, submit.
-	m7, _ := mm.createFieldMove(1) // wraps to name
-	mm = m7.(Model)
+	m12, _ := mm.createFieldMove(-3) // wraps back to name
+	mm = m12.(Model)
 	mm.createInput.SetValue("Fix It")
 	mm.createDescInput.SetValue("desc from form")
-	m8, cmd := mm.submitCreate()
-	mm = m8.(Model)
+	m13, cmd := mm.submitCreate()
+	mm = m13.(Model)
 	if cmd == nil {
 		t.Fatal("submit must return a command")
 	}
-	msg := cmd()
-	done, ok := msg.(createDoneMsg)
+	done, ok := cmd().(createDoneMsg)
 	if !ok {
-		t.Fatalf("expected createDoneMsg, got %T", msg)
+		t.Fatalf("expected createDoneMsg")
 	}
 	if done.err != nil {
 		t.Fatalf("create failed: %v", done.err)
@@ -485,5 +526,32 @@ func TestInspectView(t *testing.T) {
 	mm = m5.(Model)
 	if mm.mode != modeList {
 		t.Errorf("esc must leave inspect, mode=%v", mm.mode)
+	}
+}
+
+func TestFuzzyScore(t *testing.T) {
+	// Subsequence across the string matches.
+	if _, ok := fuzzyScore("fl", "/repo/.worktrees/fix-login"); !ok {
+		t.Error("subsequence must match")
+	}
+	// Non-subsequence must not.
+	if _, ok := fuzzyScore("xz", "fix-login"); ok {
+		t.Error("xz must not match fix-login")
+	}
+	// Boundary hit beats mid-word hit.
+	boundary, _ := fuzzyScore("f", "fix-login/a-fix")
+	mid, _ := fuzzyScore("f", "zzzfix")
+	if boundary <= mid {
+		t.Errorf("boundary score %d must beat mid-word %d", boundary, mid)
+	}
+	// Contiguity beats scattered.
+	contig, _ := fuzzyScore("fix", "a fix")
+	scatter, _ := fuzzyScore("fix", "af in x")
+	if contig <= scatter {
+		t.Errorf("contiguous %d must beat scattered %d", contig, scatter)
+	}
+	// Empty query matches everything with a low score.
+	if s, ok := fuzzyScore("", "anything"); !ok || s <= 0 {
+		t.Errorf("empty query must match: %d %v", s, ok)
 	}
 }

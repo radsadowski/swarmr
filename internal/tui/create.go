@@ -153,60 +153,37 @@ func (m Model) createFieldMove(delta int) (tea.Model, tea.Cmd) {
 	}
 }
 
-// createProjectCycle switches the project choice and reloads branches.
-func (m Model) createProjectCycle(delta int) (tea.Model, tea.Cmd) {
-	if len(m.createProjects) == 0 {
-		return m, nil
-	}
-	m.createProjIndex += delta
-	if m.createProjIndex < 0 {
-		m.createProjIndex = len(m.createProjects) - 1
-	}
-	if m.createProjIndex >= len(m.createProjects) {
-		m.createProjIndex = 0
-	}
-	m.loadCreateBranches()
-	return m, nil
-}
-
-// createBranchCycle switches the base-branch choice.
-func (m Model) createBranchCycle(delta int) (tea.Model, tea.Cmd) {
-	if len(m.createBranches) == 0 {
-		return m, nil
-	}
-	m.createBranchIdx += delta
-	if m.createBranchIdx < 0 {
-		m.createBranchIdx = len(m.createBranches) - 1
-	}
-	if m.createBranchIdx >= len(m.createBranches) {
-		m.createBranchIdx = 0
-	}
-	return m, nil
-}
-
 // createFormKey handles keys inside the create form after the fixed
 // keys (enter/esc) are taken. Printable keys go to the focused text
-// field; arrows and h/l cycle the choice fields.
+// field; on the choice fields they open the fzf-style picker seeded
+// with the typed character.
 func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
+	// An open picker owns every key, even when createFormKey is called
+	// directly (the real flow routes earlier in handleModeKey).
+	if m.pickOpen {
+		return m.pickerKey(key)
+	}
+	isPrintable := func(k string) bool {
+		r := []rune(k)
+		return len(r) == 1 && r[0] >= 32
+	}
+	switch m.createField {
+	case fieldProject:
+		if isPrintable(key) && key != " " {
+			return m.openPicker(fieldProject, key)
+		}
+		return m, nil
+	case fieldBase:
+		if isPrintable(key) && key != " " {
+			return m.openPicker(fieldBase, key)
+		}
+		return m, nil
+	}
 	switch key {
 	case "tab", "down":
 		return m.createFieldMove(1)
 	case "up", "shift+tab":
 		return m.createFieldMove(-1)
-	case "left", "h":
-		if m.createField == fieldProject {
-			return m.createProjectCycle(-1)
-		}
-		if m.createField == fieldBase {
-			return m.createBranchCycle(-1)
-		}
-	case "right", "l":
-		if m.createField == fieldProject {
-			return m.createProjectCycle(1)
-		}
-		if m.createField == fieldBase {
-			return m.createBranchCycle(1)
-		}
 	}
 	switch m.createField {
 	case fieldName:
@@ -300,6 +277,6 @@ func (m Model) renderCreateForm(height int) string {
 	for _, row := range m.createFormRows(maxInt(m.widthC*2/3, 60)) {
 		b.WriteString(row + "\n")
 	}
-	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · ←→ cycle project and base · Enter create · Esc cancel"))
+	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · type on project/base to filter · Enter create · Esc cancel"))
 	return m.theme.detailBox("create session", b.String(), maxInt(m.widthC*2/3, 60), height)
 }

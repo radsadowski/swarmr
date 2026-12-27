@@ -589,3 +589,112 @@ func TestFuzzyScore(t *testing.T) {
 		t.Errorf("empty query must match: %d %v", s, ok)
 	}
 }
+
+func TestPreviewFetchOnTick(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{
+		panes:    map[string][]zellij.Pane{"z": {pane(7, "z", 3, false)}},
+		dumpText: "line one\nline two\n",
+	}
+	mf := row("s1", "p", "one", "z", "terminal_7", 3)
+	store.Save(&mf)
+
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+	m.widthC, m.heightC = 100, 30
+
+	// A tick schedules a refresh batch that carries the preview fetch.
+	_, cmd := m.Update(tickMsg(time.Now()))
+	if cmd == nil {
+		t.Fatal("tick must schedule a refresh batch")
+	}
+	// The fetch command itself dumps the selected pane.
+	fetch := m.previewFetchCmd()
+	if fetch == nil {
+		t.Fatal("live selected row with a pane must fetch a preview")
+	}
+	pm, ok := fetch().(previewMsg)
+	if !ok {
+		t.Fatalf("expected previewMsg, got %T", fetch())
+	}
+	if pm.sessionID != "s1" {
+		t.Errorf("preview targeted %q, want s1", pm.sessionID)
+	}
+	if pm.screen != drv.dumpText {
+		t.Errorf("screen = %q, want %q", pm.screen, drv.dumpText)
+	}
+	if len(drv.dumps) != 1 || drv.dumps[0] != "z/terminal_7" {
+		t.Errorf("dump must target the session pane: %+v", drv.dumps)
+	}
+}
+
+func TestPreviewStaleResponseDropped(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	mf := row("s1", "p", "one", "z", "terminal_1", 1)
+	m.rows = []Row{{Manifest: mf, Live: true}}
+	m.selected = "s1"
+	m.previewFor = "s1"
+	m.previewScreen = "current"
+
+	// A snapshot for another session must not overwrite the preview.
+	m2, _ := m.Update(previewMsg{sessionID: "s2", screen: "stale"})
+	mm := m2.(Model)
+	if mm.previewScreen != "current" {
+		t.Errorf("stale snapshot applied: %q", mm.previewScreen)
+	}
+
+	// The matching snapshot lands.
+	m3, _ := m.Update(previewMsg{sessionID: "s1", screen: "fresh"})
+	mm = m3.(Model)
+	if mm.previewScreen != "fresh" {
+		t.Errorf("matching snapshot dropped: %q", mm.previewScreen)
+	}
+}
+
+func TestPreviewSelectionRefetch(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{
+		panes: map[string][]zellij.Pane{"z": {
+			pane(1, "z", 1, false), pane(2, "z", 2, false),
+		}},
+		dumpText: "tail of pane two",
+	}
+	r1 := row("s1", "p", "one", "z", "terminal_1", 1)
+	r2 := row("s2", "p", "two", "z", "terminal_2", 2)
+	for _, mf := range []*manifest.Manifest{&r1, &r2} {
+		store.Save(mf)
+	}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+	m.widthC, m.heightC = 100, 30
+
+	// j moves to s2 and must fetch its pane immediately.
+	m2, cmd := m.handleKey("j")
+	mm := m2.(Model)
+	if cmd == nil {
+		t.Fatal("selection move must fetch the new session's preview")
+	}
+	if mm.previewFor != "s2" || mm.previewScreen != "" {
+		t.Errorf("preview must reset for s2: for=%q screen=%q", mm.previewFor, mm.previewScreen)
+	}
+	pm, ok := cmd().(previewMsg)
+	if !ok {
+		t.Fatalf("expected previewMsg, got %T", cmd())
+	}
+	if pm.sessionID != "s2" || pm.screen != drv.dumpText {
+		t.Errorf("preview = %+v, want s2 with %q", pm, drv.dumpText)
+	}
+	// Applying the snapshot stores it for the new selection.
+	m3, _ := mm.Update(pm)
+	mm = m3.(Model)
+	if mm.previewScreen != drv.dumpText {
+		t.Errorf("snapshot not stored: %q", mm.previewScreen)
+	}
+}

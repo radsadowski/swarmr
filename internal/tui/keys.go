@@ -12,16 +12,16 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "j", "down":
 		m.selectAt(m.selectedIndex() + 1)
-		return m, nil
+		return m, m.previewFetchCmd()
 	case "k", "up":
 		m.selectAt(m.selectedIndex() - 1)
-		return m, nil
+		return m, m.previewFetchCmd()
 	case "g", "home":
 		m.selectAt(0)
-		return m, nil
+		return m, m.previewFetchCmd()
 	case "end":
 		m.selectAt(len(m.visible()) - 1)
-		return m, nil
+		return m, m.previewFetchCmd()
 	case "enter":
 		row, ok := m.selectedRow()
 		if !ok {

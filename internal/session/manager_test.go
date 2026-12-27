@@ -68,6 +68,7 @@ func newTestManager(t *testing.T) (*Manager, *manifest.Store, *fakeDriver) {
 	cfg := config.Default()
 	mgr := New(store, drv, cfg)
 	mgr.SetLookPath(func(string) (string, error) { return "/fake/kimchi", nil })
+	mgr.SetExePath(func() (string, error) { return "/opt/swarmr", nil })
 	return mgr, store, drv
 }
 
@@ -123,8 +124,13 @@ func TestCreateSession(t *testing.T) {
 	if call.Name != "fix-login" || call.Cwd != wt {
 		t.Errorf("NewTab opts wrong: %+v", call)
 	}
-	if len(call.Cmd) != 3 || call.Cmd[0] != "swarmr" || call.Cmd[1] != "launch" || call.Cmd[2] != mf.SessionID {
+	if len(call.Cmd) != 3 || call.Cmd[1] != "launch" || call.Cmd[2] != mf.SessionID {
 		t.Errorf("NewTab cmd wrong: %v", call.Cmd)
+	}
+	// The tab command must use the absolute binary path so a fresh tab
+	// never depends on swarmr being on PATH.
+	if !strings.HasPrefix(call.Cmd[0], "/") {
+		t.Errorf("tab cmd must be an absolute path, got %q", call.Cmd[0])
 	}
 
 	saved, err := store.Load(mf.ProjectKey(), mf.SessionID)

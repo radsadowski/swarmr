@@ -34,15 +34,37 @@ type Manager struct {
 	driver   zellij.Driver
 	cfg      config.Config
 	lookPath func(string) (string, error)
+	exePath  func() (string, error)
 }
 
 func New(store *manifest.Store, driver zellij.Driver, cfg config.Config) *Manager {
-	return &Manager{store: store, driver: driver, cfg: cfg, lookPath: exec.LookPath}
+	return &Manager{store: store, driver: driver, cfg: cfg, lookPath: exec.LookPath, exePath: os.Executable}
 }
 
 // SetLookPath overrides PATH lookups. For tests.
 func (m *Manager) SetLookPath(fn func(string) (string, error)) {
 	m.lookPath = fn
+}
+
+// SetExePath overrides the running-binary path used for tab commands.
+// For tests.
+func (m *Manager) SetExePath(fn func() (string, error)) {
+	m.exePath = fn
+}
+
+// tabCmd builds the command the new tab runs: this exact binary running
+// the launch wrapper. An absolute path means the tab never depends on
+// swarmr being on PATH — no "command not found" panes.
+func (m *Manager) tabCmd(sessionID string) ([]string, error) {
+	exe, err := m.exePath()
+	if err != nil {
+		// Fall back to PATH lookup; bootstrap-style installs still work.
+		if _, lookErr := m.lookPath("swarmr"); lookErr != nil {
+			return nil, fmt.Errorf("cannot resolve the swarmr binary: %w", err)
+		}
+		exe = "swarmr"
+	}
+	return []string{exe, "launch", sessionID}, nil
 }
 
 var slugRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -164,13 +186,18 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	cmd := m.agentCmd(mf)
 	mf.Agent.Cmd = cmd
 
-	// Tab: named, cwd at the worktree, running the launch wrapper.
+	// Tab: named, cwd at the worktree, running the launch wrapper with
+	// the absolute binary path (never a bare `swarmr` PATH lookup).
 	zjSession := os.Getenv("ZELLIJ_SESSION_NAME")
+	tabCmd, err := m.tabCmd(mf.SessionID)
+	if err != nil {
+		return nil, err
+	}
 	tabID, err := m.driver.NewTab(zellij.NewTabOpts{
 		Session: zjSession,
 		Name:    slug,
 		Cwd:     wtPath,
-		Cmd:     []string{"swarmr", "launch", mf.SessionID},
+		Cmd:     tabCmd,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open tab: %w", err)

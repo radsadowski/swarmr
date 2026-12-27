@@ -279,6 +279,37 @@ func TestGcView(t *testing.T) {
 	}
 }
 
+func TestFormsRenderInput(t *testing.T) {
+	// Regression: the create/prompt/filter inputs were functional but
+	// never rendered, so typed text was invisible.
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.widthC, m.heightC = 100, 30
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+	mm.createInput.SetValue("fix-login")
+	if content := mm.View().Content; !strings.Contains(content, "fix-login") {
+		t.Error("create form must echo the typed name")
+	}
+
+	m3, _ := mm.handleKey("q")
+	_ = m3
+	mm.mode = modePrompt
+	mm.promptInput.SetValue("run tests")
+	if content := mm.View().Content; !strings.Contains(content, "run tests") {
+		t.Error("prompt form must echo the typed prompt")
+	}
+
+	mm.mode = modeFilter
+	mm.filterInput.SetValue("api")
+	if content := mm.View().Content; !strings.Contains(content, "api") {
+		t.Error("filter bar must echo the typed filter")
+	}
+}
+
 func containsGCManifest(items []gc.Item, slug string) bool {
 	for _, it := range items {
 		if it.Kind == gc.ManifestKind && strings.Contains(it.Label, slug) {

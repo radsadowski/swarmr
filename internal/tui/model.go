@@ -364,6 +364,7 @@ func (m Model) View() tea.View {
 
 	bodyHeight := maxInt(m.heightC-4, 4)
 	var body string
+	extraLine := ""
 	switch m.mode {
 	case modeKill:
 		body = m.renderKill(bodyHeight)
@@ -371,14 +372,39 @@ func (m Model) View() tea.View {
 		body = m.renderGC(bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
+	case modeCreate:
+		body = m.renderCreateForm(bodyHeight)
+	case modePrompt:
+		body = m.renderPromptForm(bodyHeight)
+	case modeFilter:
+		list := m.renderList(m.listWidth(), maxInt(bodyHeight-1, 2))
+		detail := m.renderDetail(m.detailWidth(), maxInt(bodyHeight-1, 2))
+		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
+		extraLine = m.renderFilterBar()
 	default:
 		list := m.renderList(m.listWidth(), bodyHeight)
 		detail := m.renderDetail(m.detailWidth(), bodyHeight)
 		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
 	}
 
-	content := header + "\n" + body + "\n" + m.footer()
-	return tea.View{Content: content, AltScreen: true, WindowTitle: "swarmr"}
+	content := header + "\n" + body
+	if extraLine != "" {
+		content += "\n" + extraLine
+	}
+	content += "\n" + m.footer()
+
+	v := tea.View{Content: content, AltScreen: true, WindowTitle: "swarmr"}
+	// The text inputs draw their cursor through the new cursor API; it
+	// only renders when the View carries it.
+	switch m.mode {
+	case modeCreate:
+		v.Cursor = m.createInput.Cursor()
+	case modePrompt:
+		v.Cursor = m.promptInput.Cursor()
+	case modeFilter:
+		v.Cursor = m.filterInput.Cursor()
+	}
+	return v
 }
 
 func (m Model) footer() string {

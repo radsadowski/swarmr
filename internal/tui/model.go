@@ -10,6 +10,7 @@ import (
 	"swarmr/internal/config"
 	"swarmr/internal/gc"
 	"swarmr/internal/manifest"
+	"swarmr/internal/prlink"
 	"swarmr/internal/session"
 	"swarmr/internal/zellij"
 )
@@ -24,6 +25,9 @@ type deps struct {
 	// projectRoot is the repository new sessions belong to: the
 	// directory the dashboard was started in.
 	projectRoot string
+	// prLookup resolves the remote PR link for a worktree directory.
+	// A func field so tests can stub the gh call; nil disables lookups.
+	prLookup func(dir string) string
 }
 
 // currentProjectRoot returns the repository new sessions belong to.
@@ -105,14 +109,19 @@ type Model struct {
 	widthC  int
 	heightC int
 	theme   theme
+
+	// prLinks caches remote PR links keyed by session id. The detail
+	// panel shows a session's link while it stays fresh.
+	prLinks map[string]prEntry
 }
 
 // New builds the dashboard model. projectRoot is the repository new
 // sessions are created in (empty: derive from the working directory).
 func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config, projectRoot string) Model {
 	return Model{
-		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot},
+		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot, prLookup: prlink.Lookup},
 		theme:           newTheme(cfg),
+		prLinks:         map[string]prEntry{},
 		createInput:     newInput("session name, e.g. fix-login"),
 		createDescInput: newInput("what is this session for?"),
 		promptInput:     newInput("prompt to send to the agent, Enter to send"),
@@ -129,6 +138,25 @@ type refreshMsg struct {
 type activityMsg struct{} // fsnotify or ticker fired
 type errMsg struct{ err error }
 
+// prMsg carries one remote PR link lookup result.
+type prMsg struct {
+	sessionID string
+	url       string
+	at        time.Time
+}
+
+// prEntry is one cached PR link lookup for a session. pending marks a
+// lookup in flight so the refresh loop does not stack gh calls.
+type prEntry struct {
+	url     string
+	at      time.Time
+	pending bool
+}
+
+// prTTL is how long a cached PR link stays fresh; the dashboard
+// re-queries gh at most this often for the selected session.
+const prTTL = 30 * time.Second
+
 // Init starts the refresh loop.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(refreshCmd(m.deps), waitForActivity(m.deps))
@@ -139,6 +167,50 @@ func refreshCmd(d deps) tea.Cmd {
 	return func() tea.Msg {
 		rows, err := Reconcile(d.store, d.driver)
 		return refreshMsg{rows: rows, err: err}
+	}
+}
+
+// prunePRLinks drops cached PR links for sessions that no longer exist.
+func (m *Model) prunePRLinks() {
+	if len(m.prLinks) == 0 {
+		return
+	}
+	alive := make(map[string]bool, len(m.rows))
+	for _, r := range m.rows {
+		alive[r.Manifest.SessionID] = true
+	}
+	for id := range m.prLinks {
+		if !alive[id] {
+			delete(m.prLinks, id)
+		}
+	}
+}
+
+// prRefreshCmd starts a PR-link lookup for the selected session when no
+// fresh result is cached and none is in flight. The lookup runs off the
+// update loop; a branch without a PR (or a failed call) caches an empty
+// link until the TTL expires, so gh is queried at most once per TTL.
+func (m *Model) prRefreshCmd() tea.Cmd {
+	if m.deps.prLookup == nil {
+		return nil
+	}
+	row, ok := m.selectedRow()
+	if !ok || row.Manifest.Worktree.Path == "" {
+		return nil
+	}
+	id := row.Manifest.SessionID
+	e := m.prLinks[id]
+	if e.pending || time.Since(e.at) < prTTL {
+		return nil
+	}
+	if m.prLinks == nil {
+		m.prLinks = map[string]prEntry{}
+	}
+	m.prLinks[id] = prEntry{url: e.url, at: e.at, pending: true}
+	wt := row.Manifest.Worktree.Path
+	lookup := m.deps.prLookup
+	return func() tea.Msg {
+		return prMsg{sessionID: id, url: lookup(wt), at: time.Now()}
 	}
 }
 
@@ -257,6 +329,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		m.prunePRLinks()
+		return m, m.prRefreshCmd()
+
+	case prMsg:
+		if m.prLinks == nil {
+			m.prLinks = map[string]prEntry{}
+		}
+		m.prLinks[msg.sessionID] = prEntry{url: msg.url, at: msg.at}
 		return m, nil
 
 	case actionMsg:

@@ -36,6 +36,11 @@ func (m Model) renderDetail(width, height int) string {
 	field("project", mf.Project.Name)
 	field("branch", mf.Worktree.Branch)
 	field("base", mf.Worktree.Base)
+	// The remote PR link shows only when one is available for the
+	// session branch; until then the field stays hidden.
+	if link := m.prLinks[mf.SessionID].url; link != "" {
+		field("pr", link)
+	}
 	field("worktree", mf.Worktree.Path)
 	field("agent", mf.Agent.Kind+" ("+mf.Agent.Cmd+")")
 	field("zellij", zellijDesc(mf))

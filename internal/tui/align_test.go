@@ -110,12 +110,19 @@ func TestSelectedRowFullWidthBar(t *testing.T) {
 		}
 	}
 	// The selected row must be the k9s bar: bold light text on the
-	// accent background, covering the full width.
+	// accent background, covering the full width — with NO inner reset,
+	// which would otherwise kill the background after the glyph cell.
 	selected := m.renderRow(m.rows[0], true, width)
 	if lipgloss.Width(selected) != width {
 		t.Errorf("selected bar width = %d, want %d", lipgloss.Width(selected), width)
 	}
 	if !strings.Contains(selected, "48;5;61") {
 		t.Errorf("selected bar missing the accent background: %q", selected)
+	}
+	if got := strings.Count(selected, "\x1b[m"); got != 1 {
+		t.Errorf("selected bar must be one uniform span, found %d resets: %q", got, selected)
+	}
+	if !strings.HasSuffix(selected, " \x1b[m") {
+		t.Errorf("the reset must only close the bar at the end: %q", selected)
 	}
 }

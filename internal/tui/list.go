@@ -37,22 +37,41 @@ func (m Model) renderRow(row Row, selected bool, width int) string {
 	t := m.theme
 	mf := row.Manifest
 	age := ageOf(mf.Status.LastEventAt, mf.UpdatedAt)
+	// The bar spans the full pane width, so the selected row is built
+	// from plain text only: inner ANSI (colored glyph, dim age) ends in
+	// a reset that would kill the background after the first cell.
+	plain := fmt.Sprintf("%s %s %s %s",
+		Glyphs[stateGlyph(mf.Status.State)],
+		pad(truncate(mf.Slug, 24), 24),
+		pad(string(mf.Status.State), 8),
+		age,
+	)
+	plain = pad(truncate(plain, width), width)
+	if selected {
+		return t.selected.Render(plain)
+	}
 	line := fmt.Sprintf("%s %s %s %s",
 		t.glyph(mf.Status.State),
 		pad(truncate(mf.Slug, 24), 24),
 		pad(string(mf.Status.State), 8),
 		t.dim.Render(age),
 	)
-	// k9s-style: the row always spans the full pane width, so the
-	// highlight bar covers the whole line, edge to edge.
 	line = pad(truncate(line, width), width)
-	if selected {
-		return t.selected.Render(line)
-	}
 	if mf.Status.State == manifest.StateDead || !row.Live {
-		return t.dim.Render(line)
+		// Dim the plain text: wrapping ANSI-bearing text in dim gets
+		// cancelled by the glyph's reset too.
+		return t.dim.Render(plain)
 	}
 	return line
+}
+
+// stateGlyph maps a state to its plain glyph rune, for rows rendered
+// without per-cell styling.
+func stateGlyph(state manifest.State) manifest.State {
+	if _, ok := Glyphs[state]; ok {
+		return state
+	}
+	return manifest.StateUnknown
 }
 
 // ageOf returns a short human age for the last activity.

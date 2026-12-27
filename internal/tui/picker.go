@@ -60,16 +60,19 @@ func (m *Model) recomputeFiltered() {
 	}
 }
 
-// pickerKey routes keys while the picker is open.
-func (m Model) pickerKey(key string) (tea.Model, tea.Cmd) {
+// pickerKey routes keys while the picker is open. Real keypresses
+// carry their printable text in msg.Text; String() names special keys
+// ("space", "enter", ...), so the fallback single-rune check exists
+// only for tests that construct messages by hand.
+func (m Model) pickerKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "esc", "ctrl+c":
 		return m.closePicker()
 	case "enter":
 		return m.pickerSelect()
-	case "up", "ctrl+p", "k":
+	case "up", "ctrl+p":
 		return m.pickerMove(-1)
-	case "down", "ctrl+n", "j":
+	case "down", "ctrl+n":
 		return m.pickerMove(1)
 	case "backspace":
 		if m.pickQuery != "" {
@@ -79,12 +82,16 @@ func (m Model) pickerKey(key string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	// Printable characters extend the query.
-	if runes := []rune(key); len(runes) == 1 && runes[0] >= 32 {
-		m.pickQuery += key
-		m.recomputeFiltered()
-		return m, nil
+	// Printable characters extend the query. j/k must stay typeable.
+	text := msg.Text
+	if text == "" {
+		if runes := []rune(key); len(runes) != 1 || runes[0] < 32 {
+			return m, nil
+		}
+		text = key
 	}
+	m.pickQuery += text
+	m.recomputeFiltered()
 	return m, nil
 }
 

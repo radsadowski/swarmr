@@ -34,6 +34,8 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 		return m.startPrompt()
 	case "x":
 		return m.startKill()
+	case "o":
+		return m.openPRLink()
 	case "i":
 		return m.startInspect()
 	case "G":

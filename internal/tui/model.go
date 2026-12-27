@@ -28,6 +28,9 @@ type deps struct {
 	// prLookup resolves the remote PR link for a worktree directory.
 	// A func field so tests can stub the gh call; nil disables lookups.
 	prLookup func(dir string) string
+	// openURL opens a URL in the web browser. A func field so tests
+	// can stub the exec; nil disables the shortcut.
+	openURL func(url string) error
 }
 
 // currentProjectRoot returns the repository new sessions belong to.
@@ -119,7 +122,7 @@ type Model struct {
 // sessions are created in (empty: derive from the working directory).
 func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config, projectRoot string) Model {
 	return Model{
-		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot, prLookup: prlink.Lookup},
+		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot, prLookup: prlink.Lookup, openURL: openBrowser},
 		theme:           newTheme(cfg),
 		prLinks:         map[string]prEntry{},
 		createInput:     newInput("session name, e.g. fix-login"),
@@ -557,7 +560,7 @@ func (m Model) footer() string {
 	case modeInspect:
 		return m.theme.dim.Render("j/k scroll · esc back · updates every second")
 	default:
-		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · G gc · / filter · ? help · q quit")
+		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · o open pr · G gc · / filter · ? help · q quit")
 	}
 }
 

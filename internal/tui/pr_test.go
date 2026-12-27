@@ -120,3 +120,49 @@ func TestPRRefreshNeedsWorktree(t *testing.T) {
 		t.Fatal("sessions without a worktree must not start a lookup")
 	}
 }
+
+func TestOpenPRKey(t *testing.T) {
+	var opened []string
+	m := prModel(t, nil)
+	m.deps.openURL = func(u string) error {
+		opened = append(opened, u)
+		return nil
+	}
+	m.prLinks["s1"] = prEntry{url: "https://github.com/acme/widgets/pull/42", at: time.Now()}
+
+	_, cmd := m.handleKey("o")
+	if cmd == nil {
+		t.Fatal("o must return a command")
+	}
+	msg, ok := cmd().(actionMsg)
+	if !ok {
+		t.Fatalf("want actionMsg, got %T", msg)
+	}
+	if msg.err != nil {
+		t.Errorf("open must not fail: %v", msg.err)
+	}
+	if !strings.Contains(msg.note, "pull/42") {
+		t.Errorf("note must carry the opened link: %q", msg.note)
+	}
+	if len(opened) != 1 || opened[0] != "https://github.com/acme/widgets/pull/42" {
+		t.Errorf("browser must open the cached link once, got %v", opened)
+	}
+}
+
+func TestOpenPRKeyWithoutLink(t *testing.T) {
+	var opened int
+	m := prModel(t, nil)
+	m.deps.openURL = func(string) error {
+		opened++
+		return nil
+	}
+
+	_, cmd := m.handleKey("o")
+	msg, ok := cmd().(actionMsg)
+	if !ok || msg.err != nil {
+		t.Fatalf("want a note-only actionMsg, got %+v (%T)", msg, msg)
+	}
+	if opened != 0 {
+		t.Errorf("nothing to open, but the browser was called %d times", opened)
+	}
+}

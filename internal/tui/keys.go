@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"swarmr/internal/zellij"
 )
 
 // handleKey applies a key press in list mode. It is separate from
@@ -54,13 +56,14 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// focusCmd focuses the selected session's zellij tab. The stored tab id
+// can go stale (zellij reissues ids when a session is resurrected), so
+// the tab is re-resolved live from the pane's worktree cwd; the stored
+// identity only backs the fallback.
 func focusCmd(d deps, row Row) tea.Cmd {
+	mf := row.Manifest
 	return func() tea.Msg {
-		mf := row.Manifest
-		if mf.Zellij.TabID == 0 && mf.Zellij.PaneID == "" {
-			return errMsg{err: errStr("session has no zellij tab yet")}
-		}
-		if err := d.driver.GoToTab(mf.Zellij.Session, mf.Zellij.TabID); err != nil {
+		if err := zellij.FocusWorktree(d.driver, mf.Worktree.Path, mf.Zellij.Session, mf.Zellij.TabID); err != nil {
 			return errMsg{err: err}
 		}
 		return nil

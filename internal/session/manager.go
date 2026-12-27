@@ -1,0 +1,292 @@
+package session
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"swarmr/internal/config"
+	"swarmr/internal/gitutil"
+	"swarmr/internal/manifest"
+	"swarmr/internal/zellij"
+)
+
+// CleanupAction is the worktree/branch choice after a session closes.
+type CleanupAction int
+
+const (
+	// CleanupRemoveWorktree removes the worktree and keeps the branch.
+	CleanupRemoveWorktree CleanupAction = iota
+	// CleanupKeepWorktree keeps both worktree and branch.
+	CleanupKeepWorktree
+	// CleanupKeepDeleteBranch removes the worktree and deletes the branch
+	// (only when git considers it merged).
+	CleanupKeepDeleteBranch
+)
+
+// Manager creates, lists, and closes agent sessions.
+type Manager struct {
+	store  *manifest.Store
+	driver zellij.Driver
+	cfg    config.Config
+}
+
+func New(store *manifest.Store, driver zellij.Driver, cfg config.Config) *Manager {
+	return &Manager{store: store, driver: driver, cfg: cfg}
+}
+
+var slugRe = regexp.MustCompile(`[^a-z0-9-]+`)
+var dashRun = regexp.MustCompile(`-+`)
+
+// Slug normalizes a free-form name into a slug: lowercase, alphanumeric
+// and single dashes only.
+func Slug(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	s = slugRe.ReplaceAllString(s, "-")
+	s = dashRun.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	if s == "" {
+		s = "session"
+	}
+	if len(s) > 48 {
+		s = s[:48]
+	}
+	return s
+}
+
+func (m *Manager) worktreePath(root, slug string) string {
+	return filepath.Join(root, m.cfg.WorktreesDir, slug)
+}
+
+func (m *Manager) branchName(slug string) string {
+	return m.cfg.BranchPrefix + "/" + slug
+}
+
+// CreateOpts configures Create.
+type CreateOpts struct {
+	// Root is the project's main checkout.
+	Root string
+	// Slug is the session name, normalized with Slug.
+	Slug string
+	// AgentKind is the agent to launch. Day 1: "kimchi".
+	AgentKind string
+}
+
+// Create prepares a session: worktree, branch, zellij tab, manifest.
+// It returns the manifest. The tab runs `swarmr launch <session-id>`,
+// which stamps zellij identity and starts the agent.
+//
+// Re-creating a slug that has a closed (dead) manifest in the same
+// project resumes the stored agent conversation and reuses the worktree.
+func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
+	if o.AgentKind == "" {
+		o.AgentKind = "kimchi"
+	}
+	slug := Slug(o.Slug)
+	root, err := filepath.Abs(o.Root)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := gitutil.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if o.AgentKind != "kimchi" {
+		return nil, fmt.Errorf("unknown agent kind %q (day 1 supports kimchi)", o.AgentKind)
+	}
+
+	// Find an existing manifest for this slug in this project.
+	existing, err := m.findBySlug(root, slug)
+	if err != nil {
+		return nil, err
+	}
+	resume := existing != nil && existing.Status.State == manifest.StateDead
+	if existing != nil && !resume {
+		return nil, fmt.Errorf("session %q already exists and is active", slug)
+	}
+
+	// Worktree: reuse when it exists, create when missing.
+	wtPath := m.worktreePath(root, slug)
+	branch := m.branchName(slug)
+	if _, err := os.Stat(wtPath); err != nil {
+		if branchExists, berr := repo.BranchExists(branch); berr == nil && branchExists {
+			if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
+				return nil, fmt.Errorf("reuse branch %s: %w", branch, err)
+			}
+		} else {
+			base, err := repo.DefaultBranch()
+			if err != nil {
+				return nil, err
+			}
+			if err := repo.WorktreeAdd(wtPath, branch, base); err != nil {
+				return nil, fmt.Errorf("create worktree: %w", err)
+			}
+		}
+	}
+	if _, err := repo.EnsureGitignoreEntry(m.cfg.WorktreesDir + "/"); err != nil {
+		return nil, fmt.Errorf("update .gitignore: %w", err)
+	}
+
+	// Manifest: reuse the dead one (keeps the agent conversation id for
+	// resume) or start a fresh one.
+	mf := existing
+	if mf == nil {
+		id, err := manifest.NewID()
+		if err != nil {
+			return nil, err
+		}
+		mf = &manifest.Manifest{SessionID: id}
+		mf.CreatedAt = time.Now().UTC()
+	}
+	base, _ := repo.DefaultBranch()
+	mf.Slug = slug
+	mf.Project = manifest.Project{Name: filepath.Base(root), Root: root}
+	mf.Worktree = manifest.Worktree{Path: wtPath, Branch: branch, Base: base}
+	// Keep the stored KimchiSessionID: it is what makes resume possible.
+	mf.Agent.Kind = o.AgentKind
+	mf.Status = manifest.Status{State: manifest.StateIdle, Reason: "created", Since: time.Now().UTC()}
+
+	// Launch command stored for the wrapper.
+	cmd := m.agentCmd(mf)
+	mf.Agent.Cmd = cmd
+
+	// Tab: named, cwd at the worktree, running the launch wrapper.
+	zjSession := os.Getenv("ZELLIJ_SESSION_NAME")
+	tabID, err := m.driver.NewTab(zellij.NewTabOpts{
+		Session: zjSession,
+		Name:    slug,
+		Cwd:     wtPath,
+		Cmd:     []string{"swarmr", "launch", mf.SessionID},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open tab: %w", err)
+	}
+	mf.Zellij = manifest.Zellij{Session: zjSession, TabID: tabID}
+
+	if err := m.store.Save(mf); err != nil {
+		return nil, err
+	}
+	return mf, nil
+}
+
+// agentCmd resolves the agent command line for a manifest from config.
+func (m *Manager) agentCmd(mf *manifest.Manifest) string {
+	if mf.Agent.Kind == "kimchi" && mf.Agent.KimchiSessionID != "" {
+		return strings.ReplaceAll(m.cfg.Agents.Kimchi.ResumeCmd, "{session_id}", mf.Agent.KimchiSessionID)
+	}
+	return m.cfg.Agents.Kimchi.Cmd
+}
+
+func (m *Manager) findBySlug(root, slug string) (*manifest.Manifest, error) {
+	all, err := m.store.List()
+	if err != nil {
+		return nil, err
+	}
+	root = filepath.Clean(root)
+	for _, mf := range all {
+		if filepath.Clean(mf.Project.Root) == root && mf.Slug == slug {
+			out := mf
+			return &out, nil
+		}
+	}
+	return nil, nil
+}
+
+// Get returns one manifest by project key and session id.
+func (m *Manager) Get(projectKey, sessionID string) (*manifest.Manifest, error) {
+	return m.store.Load(projectKey, sessionID)
+}
+
+// List returns all manifests on the machine.
+func (m *Manager) List() ([]manifest.Manifest, error) {
+	return m.store.List()
+}
+
+// Stop closes the agent's pane (or tab) without any cleanup. The manifest
+// stays on disk marked dead until gc or a close dialog handles it.
+func (m *Manager) Stop(mf *manifest.Manifest) error {
+	err := m.closePanes(mf)
+	mf.MarkState(manifest.StateDead, "stopped", time.Now().UTC())
+	if serr := m.store.Save(mf); serr != nil {
+		if err == nil {
+			err = serr
+		}
+	}
+	return err
+}
+
+func (m *Manager) closePanes(mf *manifest.Manifest) error {
+	var err error
+	if mf.Zellij.PaneID != "" {
+		err = m.driver.ClosePane(mf.Zellij.Session, mf.Zellij.PaneID)
+	}
+	if err == nil && mf.Zellij.TabID != 0 {
+		err = m.driver.CloseTabByID(mf.Zellij.Session, mf.Zellij.TabID)
+	}
+	return err
+}
+
+// Close stops the session and applies the chosen cleanup action.
+func (m *Manager) Close(mf *manifest.Manifest, action CleanupAction) error {
+	if err := m.closePanes(mf); err != nil {
+		return fmt.Errorf("close panes: %w", err)
+	}
+	mf.MarkState(manifest.StateDead, "closed", time.Now().UTC())
+	if err := m.store.Save(mf); err != nil {
+		return err
+	}
+	repo, err := gitutil.Open(mf.Project.Root)
+	if err != nil {
+		// The project checkout may be gone; the panes are closed either way.
+		return nil
+	}
+	switch action {
+	case CleanupRemoveWorktree, CleanupKeepDeleteBranch:
+		if err := repo.WorktreeRemove(mf.Worktree.Path); err != nil {
+			return fmt.Errorf("remove worktree (uncommitted changes?): %w", err)
+		}
+		if action == CleanupKeepDeleteBranch {
+			if err := repo.DeleteBranch(mf.Worktree.Branch); err != nil {
+				return fmt.Errorf("delete branch %s (unmerged?): %w", mf.Worktree.Branch, err)
+			}
+		}
+	case CleanupKeepWorktree:
+		// Nothing to do.
+	}
+	return nil
+}
+
+// GCFlags describes what gc found.
+type GCItem struct {
+	Manifest *manifest.Manifest
+	Reason   string
+}
+
+// FindStale returns manifests with no hook activity for longer than the
+// configured stale window. Liveness (dead panes) is handled in the TUI
+// reconcile step; this sweep covers silent decay.
+func (m *Manager) FindStale(now time.Time) ([]GCItem, error) {
+	all, err := m.store.List()
+	if err != nil {
+		return nil, err
+	}
+	var out []GCItem
+	for i := range all {
+		mf := &all[i]
+		if mf.Status.State == manifest.StateDead {
+			out = append(out, GCItem{Manifest: mf, Reason: "closed"})
+			continue
+		}
+		last := mf.Status.LastEventAt
+		if last.IsZero() {
+			last = mf.UpdatedAt
+		}
+		if !last.IsZero() && now.Sub(last) > m.cfg.StaleAfter {
+			out = append(out, GCItem{Manifest: mf, Reason: "no activity for " + now.Sub(last).Round(time.Minute).String()})
+		}
+	}
+	return out, nil
+}

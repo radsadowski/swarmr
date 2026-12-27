@@ -3,8 +3,10 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"swarmr/internal/config"
 	"swarmr/internal/manifest"
@@ -124,5 +126,50 @@ func TestSelectedRowFullWidthBar(t *testing.T) {
 	}
 	if !strings.HasSuffix(selected, " \x1b[m") {
 		t.Errorf("the reset must only close the bar at the end: %q", selected)
+	}
+}
+
+func TestListColumnHeaders(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{"z": {pane(1, "z", 1, false)}}}
+	a := row("s1", "alpha", "one", "z", "terminal_1", 1)
+	a.Status.State = manifest.StateIdle
+	a.Status.LastEventAt = time.Now().Add(-5 * time.Minute)
+	store.Save(&a)
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+
+	width := 60
+	lines := strings.Split(m.renderList(width, 20), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("list needs header, project, and row lines: %q", lines)
+	}
+	header := ansi.Strip(lines[0])
+	if w := lipgloss.Width(lines[0]); w != width {
+		t.Errorf("header width = %d, want %d: %q", w, width, lines[0])
+	}
+	var rowLine string
+	for _, line := range lines[1:] {
+		if plain := ansi.Strip(line); strings.Contains(plain, "one") {
+			rowLine = plain
+			break
+		}
+	}
+	if rowLine == "" {
+		t.Fatalf("session row missing: %q", lines)
+	}
+	// Each column title must start at the same cell as its value.
+	for title, value := range map[string]string{"SESSION": "one", "STATUS": "idle", "AGE": "5m"} {
+		want := strings.Index(header, title)
+		got := strings.Index(rowLine, value)
+		if want < 0 || got < 0 {
+			t.Fatalf("%s title or value %q missing\nheader: %q\nrow:    %q", title, value, header, rowLine)
+		}
+		// Measure display cells, not bytes: the glyph is multibyte.
+		if want != lipgloss.Width(rowLine[:got]) {
+			t.Errorf("%s title at %d, value %q at cell %d\nheader: %q\nrow:    %q", title, want, value, lipgloss.Width(rowLine[:got]), header, rowLine)
+		}
 	}
 }

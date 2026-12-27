@@ -12,6 +12,10 @@ import (
 func (m Model) renderList(width, height int) string {
 	t := m.theme
 	var b strings.Builder
+	if len(m.visible()) > 0 {
+		b.WriteString(m.renderHeader(width))
+		b.WriteString("\n")
+	}
 	curProject := ""
 	for i, row := range m.visible() {
 		mf := row.Manifest
@@ -31,6 +35,17 @@ func (m Model) renderList(width, height int) string {
 		b.WriteString("\n")
 	}
 	return clipLines(b.String(), height)
+}
+
+// renderHeader renders the column titles, aligned with the row layout:
+// the state glyph cell plus the session name, status, and age columns.
+func (m Model) renderHeader(width int) string {
+	line := fmt.Sprintf("  %s %s %s",
+		pad("SESSION", 24),
+		pad("STATUS", 8),
+		"AGE",
+	)
+	return m.theme.dim.Render(pad(truncate(line, width), width))
 }
 
 func (m Model) renderRow(row Row, selected bool, width int) string {

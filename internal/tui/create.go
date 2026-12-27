@@ -163,19 +163,15 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 	if m.pickOpen {
 		return m.pickerKey(key)
 	}
-	isPrintable := func(k string) bool {
-		r := []rune(k)
-		return len(r) == 1 && r[0] >= 32
-	}
 	switch m.createField {
 	case fieldProject:
-		if isPrintable(key) && key != " " {
-			return m.openPicker(fieldProject, key)
+		if key == " " {
+			return m.openPicker(fieldProject, "")
 		}
 		return m, nil
 	case fieldBase:
-		if isPrintable(key) && key != " " {
-			return m.openPicker(fieldBase, key)
+		if key == " " {
+			return m.openPicker(fieldBase, "")
 		}
 		return m, nil
 	}
@@ -277,6 +273,6 @@ func (m Model) renderCreateForm(height int) string {
 	for _, row := range m.createFormRows(maxInt(m.widthC*2/3, 60)) {
 		b.WriteString(row + "\n")
 	}
-	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · type on project/base to filter · Enter create · Esc cancel"))
+	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · space filter project/base · Enter create · Esc cancel"))
 	return m.theme.detailBox("create session", b.String(), maxInt(m.widthC*2/3, 60), height)
 }

@@ -16,6 +16,7 @@ func (m Model) renderHelp(height int) string {
 		{"g / end", "jump to first / last session"},
 		{"enter", "focus the selected session's zellij tab"},
 		{"n", "create a session (worktree + branch + tab + kimchi)"},
+		{"space", "in the create form: open the fzf-style project/base picker"},
 		{"s", "send a prompt to the selected agent's pane"},
 		{"x", "stop the selected session, choose cleanup"},
 		{"i", "inspect: live pane dump + activity timeline"},

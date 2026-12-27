@@ -463,7 +463,7 @@ func (m Model) footer() string {
 		if m.pickOpen {
 			return m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel")
 		}
-		return m.theme.dim.Render("name/desc text · ↑↓ field · type to pick project/base · Enter create · Esc cancel")
+		return m.theme.dim.Render("name/desc text · ↑↓ field · space picks project/base · Enter create · Esc cancel")
 	case modePrompt:
 		return m.theme.dim.Render("text + Enter send · Esc cancel")
 	case modeFilter:

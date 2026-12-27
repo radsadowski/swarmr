@@ -386,16 +386,20 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	// Temp-dir names are random; find a 4-char substring of repoA's path
 	// that cannot match repoB, so the filter is deterministic.
 	suffix := distinctQuery(repoA, repoB)
-	var m5 tea.Model
+	// Space opens the fzf picker with an empty query (all choices shown).
+	m5, _ := mm.createFormKey(tea.KeyPressMsg{}, " ")
+	mm = m5.(Model)
+	if !mm.pickOpen || mm.pickQuery != "" || len(mm.pickFiltered) != 2 {
+		t.Fatalf("space must open the picker unfiltered: open=%v q=%q n=%d",
+			mm.pickOpen, mm.pickQuery, len(mm.pickFiltered))
+	}
+	// Then typing inside the open picker filters.
 	for _, r := range suffix {
-		m5, _ = mm.createFormKey(tea.KeyPressMsg{}, string(r))
+		m5, _ = mm.pickerKey(string(r))
 		mm = m5.(Model)
 	}
-	if !mm.pickOpen {
-		t.Fatal("typing on the project field must open the picker")
-	}
-	if mm.pickQuery != suffix || len(mm.pickFiltered) != 1 {
-		t.Fatalf("query=%q filtered=%v", mm.pickQuery, mm.pickFiltered)
+	if mm.pickQuery != suffix {
+		t.Fatalf("query=%q, want %q", mm.pickQuery, suffix)
 	}
 	if got := mm.pickChoices[mm.pickFiltered[0]]; got != repoA {
 		t.Errorf("filtered choice = %s, want repoA", got)
@@ -413,12 +417,21 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 		t.Errorf("branches = %v", mm.createBranches)
 	}
 
-	// Base field: open the picker by typing, pick feature.
+	// Base field: space opens the picker showing all branches, then
+	// typing filters to feature ("main" contains no 'e').
 	m7, _ := mm.createFieldMove(1) // base
 	mm = m7.(Model)
-	m8, _ := mm.createFormKey(tea.KeyPressMsg{}, "f")
+	m8, _ := mm.createFormKey(tea.KeyPressMsg{}, " ")
 	mm = m8.(Model)
-	if !mm.pickOpen || len(mm.pickFiltered) != 1 || mm.pickChoices[mm.pickFiltered[0]] != "feature" {
+	if !mm.pickOpen || mm.pickQuery != "" || len(mm.pickFiltered) != 2 {
+		t.Fatalf("space must list all branches: open=%v q=%q n=%d",
+			mm.pickOpen, mm.pickQuery, len(mm.pickFiltered))
+	}
+	for _, r := range "fe" {
+		m8, _ = mm.pickerKey(string(r))
+		mm = m8.(Model)
+	}
+	if len(mm.pickFiltered) != 1 || mm.pickChoices[mm.pickFiltered[0]] != "feature" {
 		t.Fatalf("base picker wrong: open=%v filtered=%v", mm.pickOpen, mm.pickFiltered)
 	}
 	m9, _ := mm.pickerSelect()
@@ -428,10 +441,10 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 
 	// Esc on the picker cancels without changing the choice.
-	m10, _ := mm.createFormKey(tea.KeyPressMsg{}, "z")
+	m10, _ := mm.createFormKey(tea.KeyPressMsg{}, " ")
 	mm = m10.(Model)
 	if !mm.pickOpen {
-		t.Fatal("typing must reopen the picker")
+		t.Fatal("space must reopen the picker")
 	}
 	m11, _ := mm.pickerKey("esc")
 	mm = m11.(Model)

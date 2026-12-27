@@ -172,7 +172,7 @@ func (m Model) renderPicker(height int) string {
 		b.WriteString(m.theme.dim.Render("  … more below (↓)") + "\n")
 	}
 	b.WriteString("\n" + m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel") + "\n" + m.theme.dim.Render("add more with: swarmr project add <path>"))
-	return m.theme.detailBox("select "+what, b.String(), maxInt(m.widthC*2/3, 60), height)
+	return m.theme.detailBox("select "+what, b.String(), maxInt(m.widthC*2/3, 60), height, false)
 }
 
 // fuzzyScore scores a case-insensitive subsequence match the fzf way:

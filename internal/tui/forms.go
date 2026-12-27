@@ -15,7 +15,7 @@ func (m Model) renderPromptForm(height int) string {
 	b.WriteString(m.theme.dim.Render(pad("to:", 6)) + target + "\n")
 	b.WriteString(m.theme.dim.Render(pad("text:", 6)) + m.promptInput.View() + "\n\n")
 	b.WriteString(m.theme.dim.Render("Enter sends the text plus Enter into the agent pane"))
-	return m.theme.detailBox("prompt", b.String(), maxInt(m.widthC/2, 44), height)
+	return m.theme.detailBox("prompt", b.String(), maxInt(m.widthC/2, 44), height, false)
 }
 
 // renderFilterBar renders the live filter input under the list.

@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/lockup.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/lockup-light.svg">
+    <img alt="swarmr" src="assets/lockup.svg" width="420">
+  </picture>
+</p>
+
 # swarmr
 
 Manage AI coding agent sessions in zellij tabs.
@@ -169,3 +177,23 @@ State directory: `$XDG_STATE_HOME/swarmr`, or `~/.local/state/swarmr` by default
 - `swarmr gc` lists leftovers. Open the dashboard and press `G` to remove them. Every removal asks for confirmation first.
 - The hook command never fails your agent. It always exits 0. It prints problems to stderr at most.
 - The default event set includes Kimchi extensions that Claude Code may not understand. When both agents share the settings file, use `swarmr init --minimal`.
+
+## Brand
+
+The mark shows a hexagonal hub with six agent dots around it: one coordinator and a swarm of workers.
+
+<p align="center">
+  <img src="assets/logo.svg" alt="swarmr mark" width="128">
+</p>
+
+| Asset | File |
+|---|---|
+| Mark | `assets/logo.svg`, `assets/logo.png` |
+| Mark, one colour | `assets/logo-mono.svg` |
+| Wordmark | `assets/wordmark.svg` (dark), `assets/wordmark-light.svg` (light) |
+| Lockup | `assets/lockup.svg` (dark), `assets/lockup-light.svg` (light) |
+| Favicons | `favicon.svg`, `favicon.ico`, `assets/favicon-*.png` |
+
+The mark uses two colours from the state palette in `internal/config/config.go`: ANSI 39 for the agent dots and ANSI 208 for the hub. The dashboard header draws the mark with the same colours, so the header follows a custom `colors` config.
+
+The wordmark uses [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk), under the SIL Open Font License 1.1. The licence text is in `assets/OFL-Space-Grotesk.txt`.

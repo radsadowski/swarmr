@@ -562,7 +562,8 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // View implements tea.Model.
 func (m Model) View() tea.View {
-	header := m.theme.header.Render(pad("swarmr · agent sessions", maxInt(m.widthC-2, 10)))
+	header := m.theme.brandMark() + "  " +
+		m.theme.header.Render(pad("swarmr · agent sessions", maxInt(m.widthC-2, 10)))
 	if m.err != nil {
 		header += "  " + m.theme.errText.Render(truncate(m.err.Error(), 60))
 	} else if m.note != "" {

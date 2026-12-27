@@ -26,6 +26,10 @@ func NewRootCmd() *cobra.Command {
 			"shows every session on this machine with its live status.",
 		SilenceUsage: true,
 		Version:      version,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// Bare `swarmr` opens the dashboard in a floating pane.
+			return bootstrap()
+		},
 	}
 	root.AddCommand(
 		newTuiCmd(),

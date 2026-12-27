@@ -1,0 +1,78 @@
+package tui
+
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// handleKey applies a key press. It is separate from Update so tests can
+// drive navigation without constructing tea.KeyPressMsg values.
+func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "j", "down":
+		m.selectAt(m.selectedIndex() + 1)
+		return m, nil
+	case "k", "up":
+		m.selectAt(m.selectedIndex() - 1)
+		return m, nil
+	case "g", "home":
+		m.selectAt(0)
+		return m, nil
+	case "G", "end":
+		m.selectAt(len(m.visible()) - 1)
+		return m, nil
+	case "enter":
+		row, ok := m.selectedRow()
+		if !ok {
+			return m, nil
+		}
+		return m, focusCmd(m.deps, row)
+	case "q", "esc":
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func focusCmd(d deps, row Row) tea.Cmd {
+	return func() tea.Msg {
+		mf := row.Manifest
+		if mf.Zellij.TabID == 0 && mf.Zellij.PaneID == "" {
+			return errMsg{err: errStr("session has no zellij tab yet")}
+		}
+		if err := d.driver.GoToTab(mf.Zellij.Session, mf.Zellij.TabID); err != nil {
+			return errMsg{err: err}
+		}
+		return nil
+	}
+}
+
+func errStr(s string) error { return strErr(s) }
+
+// joinHorizontalTop joins left and right panels, aligning tops.
+func joinHorizontalTop(left, right string, lw, rw int) string {
+	if rw <= 0 {
+		return left
+	}
+	ls, rs := strings.Split(left, "\n"), strings.Split(right, "\n")
+	height := len(ls)
+	if len(rs) > height {
+		height = len(rs)
+	}
+	var b strings.Builder
+	for i := 0; i < height; i++ {
+		var l, r string
+		if i < len(ls) {
+			l = pad(ls[i], lw)
+		} else {
+			l = strings.Repeat(" ", lw)
+		}
+		if i < len(rs) {
+			r = rs[i]
+		}
+		b.WriteString(l)
+		b.WriteString(r)
+		b.WriteString("\n")
+	}
+	return b.String()
+}

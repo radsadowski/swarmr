@@ -2,14 +2,6 @@ package cli
 
 import "github.com/spf13/cobra"
 
-func newTuiCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "tui",
-		Short: "Run the dashboard inside the current pane",
-		RunE:  notYet("tui"),
-	}
-}
-
 func newGcCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "gc",

@@ -1,0 +1,74 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"swarmr/internal/manifest"
+)
+
+// renderDetail renders the right-hand detail panel for the selected row.
+func (m Model) renderDetail(width, height int) string {
+	var b strings.Builder
+	row, ok := m.selectedRow()
+	if !ok {
+		b.WriteString(m.theme.dim.Render("no session selected"))
+		return m.theme.detailBox("session", b.String(), width, height)
+	}
+	mf := row.Manifest
+
+	state := m.theme.stateLabel(mf.Status.State)
+	if mf.Status.Reason != "" {
+		state += " " + m.theme.dim.Render("· "+mf.Status.Reason)
+	}
+	b.WriteString(state + "\n\n")
+
+	field := func(label, value string) {
+		b.WriteString(m.theme.dim.Render(pad(label+":", 10)) + truncate(value, maxInt(width-13, 8)) + "\n")
+	}
+	field("project", mf.Project.Name)
+	field("branch", mf.Worktree.Branch)
+	field("base", mf.Worktree.Base)
+	field("worktree", mf.Worktree.Path)
+	field("agent", mf.Agent.Kind+" ("+mf.Agent.Cmd+")")
+	field("zellij", zellijDesc(mf))
+	field("live", boolLabel(row.Live))
+	field("activity", ageOf(mf.Status.LastEventAt, mf.UpdatedAt)+" ago")
+	if !mf.Status.LastEventAt.IsZero() {
+		field("event at", mf.Status.LastEventAt.Format(time.Kitchen))
+	}
+
+	return m.theme.detailBox("session · "+mf.Slug, b.String(), width, height)
+}
+
+func zellijDesc(mf manifest.Manifest) string {
+	parts := []string{}
+	if mf.Zellij.Session != "" {
+		parts = append(parts, "session "+mf.Zellij.Session)
+	}
+	if mf.Zellij.TabID != 0 {
+		parts = append(parts, fmt.Sprintf("tab %d", mf.Zellij.TabID))
+	}
+	if mf.Zellij.PaneID != "" {
+		parts = append(parts, mf.Zellij.PaneID)
+	}
+	if len(parts) == 0 {
+		return "—"
+	}
+	return strings.Join(parts, " · ")
+}
+
+func boolLabel(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}

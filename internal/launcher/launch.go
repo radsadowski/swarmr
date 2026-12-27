@@ -73,7 +73,8 @@ func Run(store *manifest.Store, cfg config.Config, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return execAgent(shell, cmd, os.Environ())
+	env := append(os.Environ(), "SWARMR_SESSION_ID="+sessionID)
+	return execAgent(shell, cmd, env)
 }
 
 func findByID(store *manifest.Store, sessionID string) (*manifest.Manifest, error) {

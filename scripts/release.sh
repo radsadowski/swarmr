@@ -97,7 +97,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 	echo "  2. download https://github.com/radsadowski/swarmr/archive/refs/tags/$TAG.tar.gz"
 	echo "     and compute its sha256"
 	echo "  3. render $FORMULA_TEMPLATE with $TAG and the sha256"
-	echo "  4. commit Formula/swarmr.rb to $TAG_REPO and push"
+	echo "  4. commit Formula/swarmr.rb to $TAP_REPO and push"
 	echo "  5. gh release create $TAG --generate-notes"
 	exit 0
 fi
@@ -129,7 +129,7 @@ echo "sha256: $SHA256"
 
 step "updating the tap"
 TAP="$TMP/homebrew-swarmr"
-git clone --quiet "$TAG_REPO" "$TAP"
+git clone --quiet "$TAP_REPO" "$TAP"
 mkdir -p "$TAP/Formula"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA256/g" "$FORMULA_TEMPLATE" \
 	> "$TAP/Formula/swarmr.rb.tmp"

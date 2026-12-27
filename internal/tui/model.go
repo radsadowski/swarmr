@@ -492,5 +492,7 @@ func (m Model) detailWidth() int {
 	if m.widthC < 60 {
 		return 0
 	}
-	return m.widthC - m.listWidth() - 1
+	// The detail box adds 2 border columns on top of its Width, so the
+	// joined body must stay within the terminal: listWidth + box = widthC-1.
+	return m.widthC - m.listWidth() - 3
 }

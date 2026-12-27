@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"fmt"
+	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"swarmr/internal/config"
 	"swarmr/internal/manifest"
@@ -85,23 +86,26 @@ func (t theme) detailBox(title, content string, width, height int) string {
 	return style.Render(header + content)
 }
 
+// truncate cuts a string to n display cells (ANSI-aware, so styled
+// strings never break mid-escape) and appends an ellipsis inside the
+// budget.
 func truncate(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	runes := []rune(s)
-	if len(runes) <= n {
+	if lipgloss.Width(s) <= n {
 		return s
 	}
-	if n <= 3 {
-		return string(runes[:n])
-	}
-	return string(runes[:n-3]) + "…"
+	return ansi.Truncate(s, n, "…")
 }
 
+// pad pads a string on the right to n display cells, measuring ANSI
+// escape codes correctly (len() would count escape bytes and misalign
+// every column that follows styled text).
 func pad(s string, n int) string {
-	if len(s) >= n {
+	w := lipgloss.Width(s)
+	if w >= n {
 		return s
 	}
-	return s + fmt.Sprintf("%*s", n-len(s), "")
+	return s + strings.Repeat(" ", n-w)
 }

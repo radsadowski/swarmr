@@ -28,8 +28,10 @@ func (m Model) renderDetail(width, height int) string {
 	}
 	b.WriteString("\n")
 
+	// Inner text area = box Width - 2 padding; the label column is 10
+	// cells, so values get the rest with one cell of slack.
 	field := func(label, value string) {
-		b.WriteString(m.theme.dim.Render(pad(label+":", 10)) + truncate(value, maxInt(width-13, 8)) + "\n")
+		b.WriteString(m.theme.dim.Render(pad(label+":", 10)) + truncate(value, maxInt(width-15, 8)) + "\n")
 	}
 	field("project", mf.Project.Name)
 	field("branch", mf.Worktree.Branch)

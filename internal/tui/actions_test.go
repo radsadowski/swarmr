@@ -387,7 +387,7 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	// that cannot match repoB, so the filter is deterministic.
 	suffix := distinctQuery(repoA, repoB)
 	// Space opens the fzf picker with an empty query (all choices shown).
-	m5, _ := mm.createFormKey(tea.KeyPressMsg{}, " ")
+	m5, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
 	mm = m5.(Model)
 	if !mm.pickOpen || mm.pickQuery != "" || len(mm.pickFiltered) != 2 {
 		t.Fatalf("space must open the picker unfiltered: open=%v q=%q n=%d",
@@ -395,7 +395,7 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 	// Then typing inside the open picker filters.
 	for _, r := range suffix {
-		m5, _ = mm.pickerKey(string(r))
+		m5, _ = mm.pickerKey(tea.KeyPressMsg{}, string(r))
 		mm = m5.(Model)
 	}
 	if mm.pickQuery != suffix {
@@ -421,14 +421,14 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	// typing filters to feature ("main" contains no 'e').
 	m7, _ := mm.createFieldMove(1) // base
 	mm = m7.(Model)
-	m8, _ := mm.createFormKey(tea.KeyPressMsg{}, " ")
+	m8, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
 	mm = m8.(Model)
 	if !mm.pickOpen || mm.pickQuery != "" || len(mm.pickFiltered) != 2 {
 		t.Fatalf("space must list all branches: open=%v q=%q n=%d",
 			mm.pickOpen, mm.pickQuery, len(mm.pickFiltered))
 	}
 	for _, r := range "fe" {
-		m8, _ = mm.pickerKey(string(r))
+		m8, _ = mm.pickerKey(tea.KeyPressMsg{}, string(r))
 		mm = m8.(Model)
 	}
 	if len(mm.pickFiltered) != 1 || mm.pickChoices[mm.pickFiltered[0]] != "feature" {
@@ -441,12 +441,12 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 
 	// Esc on the picker cancels without changing the choice.
-	m10, _ := mm.createFormKey(tea.KeyPressMsg{}, " ")
+	m10, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
 	mm = m10.(Model)
 	if !mm.pickOpen {
 		t.Fatal("space must reopen the picker")
 	}
-	m11, _ := mm.pickerKey("esc")
+	m11, _ := mm.pickerKey(tea.KeyPressMsg{}, "esc")
 	mm = m11.(Model)
 	if mm.pickOpen || mm.createBranches[mm.createBranchIdx] != "feature" {
 		t.Errorf("esc must cancel cleanly (open=%v choice=%s)", mm.pickOpen, mm.createBranchLabel())

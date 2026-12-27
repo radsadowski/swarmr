@@ -155,22 +155,21 @@ func (m Model) createFieldMove(delta int) (tea.Model, tea.Cmd) {
 
 // createFormKey handles keys inside the create form after the fixed
 // keys (enter/esc) are taken. Printable keys go to the focused text
-// field; on the choice fields they open the fzf-style picker seeded
-// with the typed character.
+// field; on the choice fields space opens the fzf-style picker.
 func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
 	// An open picker owns every key, even when createFormKey is called
 	// directly (the real flow routes earlier in handleModeKey).
 	if m.pickOpen {
-		return m.pickerKey(key)
+		return m.pickerKey(msg, key)
 	}
 	switch m.createField {
 	case fieldProject:
-		if key == " " {
+		if key == " " || key == "space" {
 			return m.openPicker(fieldProject, "")
 		}
 		return m, nil
 	case fieldBase:
-		if key == " " {
+		if key == " " || key == "space" {
 			return m.openPicker(fieldBase, "")
 		}
 		return m, nil

@@ -310,7 +310,7 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case modeCreate:
 		if m.pickOpen {
-			return m.pickerKey(key)
+			return m.pickerKey(msg, key)
 		}
 		switch key {
 		case "enter":

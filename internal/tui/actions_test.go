@@ -412,15 +412,36 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	if mm.createProjects[mm.createProjIndex] != repoA {
 		t.Errorf("project choice = %s, want repoA", mm.createProjectLabel())
 	}
+
+	// Regression: after a project selection the cursor sat on the
+	// project field and swallowed tab/down. Navigation must continue
+	// through the key layer, wrapping at both ends.
+	mA, _ := mm.createFormKey(tea.KeyPressMsg{}, "tab")
+	mm = mA.(Model)
+	if mm.createField != fieldBase {
+		t.Fatalf("tab after project select must reach base, field=%d", mm.createField)
+	}
+	mB, _ := mm.createFormKey(tea.KeyPressMsg{}, "down")
+	mm = mB.(Model)
+	if mm.createField != fieldName {
+		t.Fatalf("down on base must wrap to name, field=%d", mm.createField)
+	}
+	mC, _ := mm.createFormKey(tea.KeyPressMsg{}, "up")
+	mm = mC.(Model)
+	if mm.createField != fieldBase {
+		t.Fatalf("up on name must wrap to base, field=%d", mm.createField)
+	}
+	mD, _ := mm.createFieldMove(-1) // back to project for the steps below
+	mm = mD.(Model)
+	mE, _ := mm.createFieldMove(1) // and forward to base
+	mm = mE.(Model)
 	// Branches reloaded for repoA: default first, then feature.
 	if len(mm.createBranches) != 2 || mm.createBranches[0] != "main" || mm.createBranches[1] != "feature" {
 		t.Errorf("branches = %v", mm.createBranches)
 	}
 
-	// Base field: space opens the picker showing all branches, then
-	// typing filters to feature ("main" contains no 'e').
-	m7, _ := mm.createFieldMove(1) // base
-	mm = m7.(Model)
+	// Base field (cursor already here): space opens the picker showing
+	// all branches, then typing filters to feature.
 	m8, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
 	mm = m8.(Model)
 	if !mm.pickOpen || mm.pickQuery != "" || len(mm.pickFiltered) != 2 {

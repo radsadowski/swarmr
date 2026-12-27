@@ -78,15 +78,20 @@ type Manifest struct {
 	SessionID string `json:"session_id"`
 	Slug      string `json:"slug"`
 	// Description is the user-given purpose of the session. Free text.
-	Description string       `json:"description,omitempty"`
-	Project     Project      `json:"project"`
-	Worktree    Worktree     `json:"worktree"`
-	Agent       Agent        `json:"agent"`
-	Zellij      Zellij       `json:"zellij"`
-	Status      Status       `json:"status"`
-	Events      []EventEntry `json:"events,omitempty"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
+	Description string   `json:"description,omitempty"`
+	Project     Project  `json:"project"`
+	Worktree    Worktree `json:"worktree"`
+	// PullRequestURL is the last remote PR link known for the session
+	// branch. The dashboard records it when gh reports an open PR and
+	// keeps it until another PR replaces it, so the association with
+	// the session survives restarts.
+	PullRequestURL string       `json:"pull_request_url,omitempty"`
+	Agent          Agent        `json:"agent"`
+	Zellij         Zellij       `json:"zellij"`
+	Status         Status       `json:"status"`
+	Events         []EventEntry `json:"events,omitempty"`
+	CreatedAt      time.Time    `json:"created_at"`
+	UpdatedAt      time.Time    `json:"updated_at"`
 }
 
 // ProjectKey returns the manifest directory key for the project.

@@ -19,6 +19,7 @@ func (m Model) renderHelp(height int) string {
 		{"space", "in the create form: open the fzf-style project/base picker"},
 		{"s", "send a prompt to the selected agent's pane"},
 		{"x", "stop the selected session, choose cleanup"},
+		{"o", "open the selected session's pull request in the browser"},
 		{"i", "inspect: live pane dump + activity timeline"},
 		{"G", "gc view: stale manifests, orphaned worktrees"},
 		{"/", "filter sessions by slug or project"},

@@ -171,7 +171,7 @@ func (m Model) renderPicker(height int) string {
 	if len(m.pickFiltered) > pickerVisibleRows {
 		b.WriteString(m.theme.dim.Render("  … more below (↓)") + "\n")
 	}
-	b.WriteString("\n" + m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel"))
+	b.WriteString("\n" + m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel") + "\n" + m.theme.dim.Render("add more with: swarmr project add <path>"))
 	return m.theme.detailBox("select "+what, b.String(), maxInt(m.widthC*2/3, 60), height)
 }
 

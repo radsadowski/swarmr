@@ -162,6 +162,14 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 	if m.pickOpen {
 		return m.pickerKey(msg, key)
 	}
+	// Field navigation works on every field — it must come before the
+	// choice-field swallow, otherwise project/base trap the cursor.
+	switch key {
+	case "tab", "down":
+		return m.createFieldMove(1)
+	case "up", "shift+tab":
+		return m.createFieldMove(-1)
+	}
 	switch m.createField {
 	case fieldProject:
 		if key == " " || key == "space" {
@@ -173,12 +181,6 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 			return m.openPicker(fieldBase, "")
 		}
 		return m, nil
-	}
-	switch key {
-	case "tab", "down":
-		return m.createFieldMove(1)
-	case "up", "shift+tab":
-		return m.createFieldMove(-1)
 	}
 	switch m.createField {
 	case fieldName:

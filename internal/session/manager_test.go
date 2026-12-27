@@ -37,6 +37,9 @@ func (f *fakeDriver) CloseTabByID(_ string, tabID int) error {
 	f.closedTabs = append(f.closedTabs, tabID)
 	return nil
 }
+func (f *fakeDriver) DumpScreen(string, string, bool) (string, error) {
+	return "", nil
+}
 func (f *fakeDriver) NewTab(o zellij.NewTabOpts) (int, error) {
 	f.newTabCalls = append(f.newTabCalls, o)
 	f.nextTabID++

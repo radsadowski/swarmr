@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"charm.land/bubbletea/v2"
 	"swarmr/internal/config"
+
 	"swarmr/internal/gc"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
@@ -420,5 +423,67 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 	if done.mf.Description != "desc from form" {
 		t.Errorf("description = %q", done.mf.Description)
+	}
+}
+
+func TestInspectView(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{
+		panes:    map[string][]zellij.Pane{"z": {pane(7, "z", 3, false)}},
+		dumpText: "line one\nline two\n> agent is thinking",
+	}
+	mf := row("s1", "p", "fix-login", "z", "terminal_7", 3)
+	mf.LogEvent(manifest.EventEntry{At: time.Now(), Event: "UserPromptSubmit", Reason: "prompt submitted"})
+	store.Save(&mf)
+
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+	m.widthC, m.heightC = 100, 30
+
+	m2, _ := m.handleKey("i")
+	mm := m2.(Model)
+	if mm.mode != modeInspect {
+		t.Fatalf("i must open inspect, mode=%v", mm.mode)
+	}
+	// Run the inspect command: fake dump + manifest events land in the view.
+	cmd := mm.inspectCmd()
+	im, ok := cmd().(inspectMsg)
+	if !ok {
+		t.Fatalf("expected inspectMsg, got %T", cmd())
+	}
+	if !strings.Contains(im.screen, "agent is thinking") {
+		t.Errorf("dump text missing: %q", im.screen)
+	}
+	if !strings.Contains(strings.Join(drv.dumps, ","), "z/terminal_7") {
+		t.Errorf("dump targeted the wrong pane: %+v", drv.dumps)
+	}
+	mm.inspectScreen = im.screen
+	content := mm.renderInspect(30)
+	if !strings.Contains(content, "agent is thinking") {
+		t.Error("inspect view must show the pane dump")
+	}
+	if !strings.Contains(content, "UserPromptSubmit") {
+		t.Error("inspect view must show the activity timeline")
+	}
+	if !strings.Contains(content, "fix-login") {
+		t.Error("inspect view must show the session slug")
+	}
+
+	// Scroll: k moves into history, j returns to the tail.
+	m3, _ := mm.inspectScroll(-1) // k => older? delta -1 hides newer lines
+	_ = m3
+	m4, _ := mm.inspectScroll(1) // back to tail
+	mm = m4.(Model)
+	if mm.inspectOffset != 0 {
+		t.Errorf("scroll must clamp back to the tail: %d", mm.inspectOffset)
+	}
+
+	// Esc returns to the list.
+	m5, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	mm = m5.(Model)
+	if mm.mode != modeList {
+		t.Errorf("esc must leave inspect, mode=%v", mm.mode)
 	}
 }

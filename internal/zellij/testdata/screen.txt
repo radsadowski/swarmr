@@ -1,0 +1,3 @@
+kimchi v2.1
+> running go test ./...
+PASS  internal/manifest

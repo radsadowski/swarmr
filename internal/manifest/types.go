@@ -51,6 +51,27 @@ type Status struct {
 	LastEventAt time.Time `json:"last_event_at"`
 }
 
+// EventEntry is one recorded activity item on a manifest: a hook event
+// or a lifecycle change. The inspect view renders these as a timeline.
+type EventEntry struct {
+	At     time.Time `json:"at"`
+	Event  string    `json:"event"`
+	Tool   string    `json:"tool,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+}
+
+// eventLogCap bounds the on-manifest event history.
+const eventLogCap = 30
+
+// LogEvent appends one entry, keeping the newest eventLogCap entries.
+func (m *Manifest) LogEvent(entry EventEntry) {
+	entry.At = entry.At.UTC()
+	m.Events = append(m.Events, entry)
+	if len(m.Events) > eventLogCap {
+		m.Events = m.Events[len(m.Events)-eventLogCap:]
+	}
+}
+
 // Manifest is the on-disk record of one agent session. It is the single
 // source of truth shared by hooks, the dashboard, and gc.
 type Manifest struct {
@@ -63,6 +84,7 @@ type Manifest struct {
 	Agent       Agent     `json:"agent"`
 	Zellij      Zellij    `json:"zellij"`
 	Status      Status    `json:"status"`
+	Events      []EventEntry `json:"events,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

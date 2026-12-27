@@ -21,6 +21,7 @@ case " $* " in
   *" list-panes "*)    cat "$TESTDATA_DIR/panes.json"; exit 0 ;;
   *" list-tabs "*)     cat "$TESTDATA_DIR/tabs.json"; exit 0 ;;
   *" list-sessions "*) cat "$TESTDATA_DIR/sessions.txt"; exit 0 ;;
+  *" dump-screen "*)   cat "$TESTDATA_DIR/screen.txt"; exit 0 ;;
   *" new-tab "*)       echo 42; exit 0 ;;
   *" new-pane "*)      echo terminal_9; exit 0 ;;
 esac

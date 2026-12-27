@@ -58,6 +58,12 @@ func Handle(store *manifest.Store, in io.Reader, getenv func(string) string) err
 	}
 
 	status.Apply(m, ev, time.Now().UTC())
+	m.LogEvent(manifest.EventEntry{
+		At:     time.Now().UTC(),
+		Event:  ev.Name,
+		Tool:   ev.ToolName,
+		Reason: m.Status.Reason,
+	})
 	if err := store.Save(m); err != nil {
 		return nil
 	}

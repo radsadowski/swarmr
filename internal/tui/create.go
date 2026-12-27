@@ -20,6 +20,7 @@ const (
 	modeGC
 	modeHelp
 	modeFilter
+	modeInspect
 )
 
 // create-form field indexes.

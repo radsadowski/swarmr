@@ -255,3 +255,22 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestDumpScreen(t *testing.T) {
+	d := newTestDriver(t)
+	rec := recordPath(t)
+	out, err := d.DumpScreen("other-session", "terminal_7", true)
+	if err != nil {
+		t.Fatalf("DumpScreen: %v", err)
+	}
+	if !strings.Contains(out, "running go test") {
+		t.Errorf("dump text wrong: %q", out)
+	}
+	args := readRecord(t, rec)
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"--session other-session", "dump-screen", "--pane-id terminal_7", "--full"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("dump args missing %q: %v", want, args)
+		}
+	}
+}

@@ -232,3 +232,14 @@ func (d *ExecDriver) CloseTabByID(session string, tabID int) error {
 	_, err := d.run(actionArgs(session, "close-tab-by-id", strconv.Itoa(tabID))...)
 	return err
 }
+
+// DumpScreen reads the pane content via `zellij action dump-screen`.
+// Without --path it prints to STDOUT. This is the read window behind
+// the dashboard's inspect view.
+func (d *ExecDriver) DumpScreen(session, paneID string, full bool) (string, error) {
+	args := actionArgs(session, "dump-screen", "--pane-id", paneID)
+	if full {
+		args = append(args, "--full")
+	}
+	return d.run(args...)
+}

@@ -47,6 +47,8 @@ type fakeDriver struct {
 	keysSent    []string
 	closedPanes []string // ClosePane: paneID
 	closedTabs  []int
+	dumps       []string
+	dumpText    string
 }
 
 func (f *fakeDriver) ListSessions() ([]zellij.Session, error) { return nil, nil }
@@ -86,6 +88,10 @@ func (f *fakeDriver) ClosePane(_, paneID string) error {
 func (f *fakeDriver) CloseTabByID(_ string, tabID int) error {
 	f.closedTabs = append(f.closedTabs, tabID)
 	return nil
+}
+func (f *fakeDriver) DumpScreen(sessionName, paneID string, full bool) (string, error) {
+	f.dumps = append(f.dumps, sessionName+"/"+paneID)
+	return f.dumpText, nil
 }
 func (f *fakeDriver) GoToTab(s string, tabID int) error {
 	f.focused = append(f.focused, s+"/"+itoa(tabID))

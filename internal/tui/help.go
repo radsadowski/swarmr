@@ -18,6 +18,7 @@ func (m Model) renderHelp(height int) string {
 		{"n", "create a session (worktree + branch + tab + kimchi)"},
 		{"s", "send a prompt to the selected agent's pane"},
 		{"x", "stop the selected session, choose cleanup"},
+		{"i", "inspect: live pane dump + activity timeline"},
 		{"G", "gc view: stale manifests, orphaned worktrees"},
 		{"/", "filter sessions by slug or project"},
 		{"q / esc", "quit (closes the floating pane)"},

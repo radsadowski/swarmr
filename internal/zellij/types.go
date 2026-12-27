@@ -37,11 +37,11 @@ func (p Pane) IDString() string {
 
 // Tab mirrors one object of `zellij action list-tabs --json`.
 type Tab struct {
-	Position    int    `json:"position"`
-	Name        string `json:"name"`
-	Active      bool   `json:"active"`
-	TabID       int    `json:"tab_id"`
-	HasBell     bool   `json:"has_bell_notification"`
+	Position int    `json:"position"`
+	Name     string `json:"name"`
+	Active   bool   `json:"active"`
+	TabID    int    `json:"tab_id"`
+	HasBell  bool   `json:"has_bell_notification"`
 }
 
 // NewTabOpts configures NewTab.

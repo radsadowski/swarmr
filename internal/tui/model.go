@@ -88,6 +88,10 @@ type Model struct {
 	gcItems    []gc.Item
 	gcIndex    int
 
+	inspectTarget string
+	inspectScreen string
+	inspectOffset int
+
 	note    string // transient feedback line
 	err     error
 	filter  string
@@ -229,7 +233,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tickMsg, activityMsg:
-		return m, tea.Batch(refreshCmd(m.deps), waitForActivity(m.deps))
+		batch := []tea.Cmd{refreshCmd(m.deps), waitForActivity(m.deps)}
+		if m.mode == modeInspect {
+			batch = append(batch, m.inspectCmd())
+		}
+		return m, tea.Batch(batch...)
 
 	case refreshMsg:
 		m.rows = msg.rows
@@ -269,6 +277,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.note = "created " + msg.mf.Slug
 		return m, refreshCmd(m.deps)
+
+	case inspectMsg:
+		if msg.err != nil {
+			m.err = msg.err
+		} else {
+			m.err = nil
+			m.inspectScreen = msg.screen
+		}
+		return m, nil
 
 	case errMsg:
 		m.err = msg.err
@@ -343,6 +360,22 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case modeInspect:
+		switch key {
+		case "j", "down":
+			return m.inspectScroll(1)
+		case "k", "up":
+			return m.inspectScroll(-1)
+		case "g":
+			return m.inspectScroll(-m.inspectMaxOffset())
+		case "G":
+			return m.inspectScroll(m.inspectMaxOffset())
+		case "esc", "q", "i":
+			m.mode = modeList
+			return m, nil
+		}
+		return m, nil
+
 	case modeHelp:
 		m.mode = modeList
 		return m, nil
@@ -371,6 +404,8 @@ func (m Model) View() tea.View {
 		body = m.renderGC(bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
+	case modeInspect:
+		body = m.renderInspect(bodyHeight)
 	case modeCreate:
 		body = m.renderCreateForm(bodyHeight)
 	case modePrompt:
@@ -422,6 +457,8 @@ func (m Model) footer() string {
 		return m.theme.dim.Render("j/k select item · Enter remove · Esc cancel")
 	case modeHelp:
 		return m.theme.dim.Render("any key closes help")
+	case modeInspect:
+		return m.theme.dim.Render("j/k scroll · esc back · updates every second")
 	default:
 		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · G gc · / filter · ? help · q quit")
 	}

@@ -42,4 +42,7 @@ type Driver interface {
 	ClosePane(session, paneID string) error
 	// CloseTabByID closes one tab by stable id.
 	CloseTabByID(session string, tabID int) error
+	// DumpScreen returns the pane's visible content (viewport only;
+	// full=true includes scrollback). Read-only, works cross-session.
+	DumpScreen(session, paneID string, full bool) (string, error)
 }

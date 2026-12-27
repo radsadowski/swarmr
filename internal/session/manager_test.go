@@ -236,6 +236,37 @@ func TestCloseCleanupAsk(t *testing.T) {
 	if exists, _ := repo3.BranchExists("swarmr/s3"); exists {
 		t.Error("branch must be deleted by CleanupKeepDeleteBranch")
 	}
+
+	// Remove worktree, delete local + origin branch.
+	mgr4, _, _ := newTestManager(t)
+	mf4, err := mgr4.Create(CreateOpts{Root: root, Slug: "s4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		out, err := execGit(dir, args).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	origin := t.TempDir()
+	runGit(origin, "init", "--bare", "-b", "main")
+	runGit(root, "remote", "add", "origin", origin)
+	runGit(root, "push", "-q", "origin", "refs/heads/swarmr/s4:refs/heads/swarmr/s4")
+	if err := mgr4.Close(mf4, CleanupDeleteRemoteBranch); err != nil {
+		t.Fatalf("Close(delete-remote): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "s4")); !os.IsNotExist(err) {
+		t.Error("worktree must be gone")
+	}
+	repo4, _ := gitutil.Open(root)
+	if exists, _ := repo4.BranchExists("swarmr/s4"); exists {
+		t.Error("local branch must be deleted by CleanupDeleteRemoteBranch")
+	}
+	if exists, _ := repo4.RemoteBranchExists("origin", "swarmr/s4"); exists {
+		t.Error("origin branch must be deleted by CleanupDeleteRemoteBranch")
+	}
 }
 
 func TestStopMarksDead(t *testing.T) {

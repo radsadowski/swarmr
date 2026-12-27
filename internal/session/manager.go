@@ -26,6 +26,10 @@ const (
 	// CleanupKeepDeleteBranch removes the worktree and deletes the branch
 	// (only when git considers it merged).
 	CleanupKeepDeleteBranch
+	// CleanupDeleteRemoteBranch removes the worktree, deletes the local
+	// branch (only when git considers it merged) and deletes the branch
+	// on origin.
+	CleanupDeleteRemoteBranch
 )
 
 // Manager creates, lists, and closes agent sessions.
@@ -299,13 +303,18 @@ func (m *Manager) Close(mf *manifest.Manifest, action CleanupAction) error {
 		return nil
 	}
 	switch action {
-	case CleanupRemoveWorktree, CleanupKeepDeleteBranch:
+	case CleanupRemoveWorktree, CleanupKeepDeleteBranch, CleanupDeleteRemoteBranch:
 		if err := repo.WorktreeRemove(mf.Worktree.Path); err != nil {
 			return fmt.Errorf("remove worktree (uncommitted changes?): %w", err)
 		}
-		if action == CleanupKeepDeleteBranch {
+		if action == CleanupKeepDeleteBranch || action == CleanupDeleteRemoteBranch {
 			if err := repo.DeleteBranch(mf.Worktree.Branch); err != nil {
 				return fmt.Errorf("delete branch %s (unmerged?): %w", mf.Worktree.Branch, err)
+			}
+		}
+		if action == CleanupDeleteRemoteBranch {
+			if err := repo.DeleteRemoteBranch("origin", mf.Worktree.Branch); err != nil {
+				return fmt.Errorf("delete remote branch: %w", err)
 			}
 		}
 	case CleanupKeepWorktree:

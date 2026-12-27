@@ -182,8 +182,8 @@ func TestKillDialog(t *testing.T) {
 
 	m2, _ := m.handleKey("x")
 	mm := m2.(Model)
-	if mm.mode != modeKill || len(killChoices) != 3 {
-		t.Fatalf("x must open the 3-choice dialog, mode=%v", mm.mode)
+	if mm.mode != modeKill || len(killChoices) != 4 {
+		t.Fatalf("x must open the 4-choice dialog, mode=%v", mm.mode)
 	}
 	// Choose "keep worktree and branch" (index 1).
 	m3, _ := mm.killMove(1)

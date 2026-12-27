@@ -287,6 +287,8 @@ func parseCleanup(s string) (session.CleanupAction, error) {
 		return session.CleanupKeepWorktree, nil
 	case "keep-branch":
 		return session.CleanupKeepDeleteBranch, nil
+	case "delete-remote":
+		return session.CleanupDeleteRemoteBranch, nil
 	}
-	return 0, fmt.Errorf("cleanup must be remove, keep, or keep-branch")
+	return 0, fmt.Errorf("cleanup must be remove, keep, keep-branch, or delete-remote")
 }

@@ -22,6 +22,14 @@ Run `swarmr doctor` to check all of these.
 
 ## Install
 
+### Homebrew (macOS / Linux)
+
+```sh
+brew install radosadowski/swarmr
+```
+
+### From source
+
 ```sh
 make install
 ```

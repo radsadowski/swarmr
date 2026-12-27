@@ -425,17 +425,14 @@ func (m Model) View() tea.View {
 	case modePrompt:
 		body = m.renderPromptForm(bodyHeight)
 	case modeFilter:
-		list := m.renderList(m.widthC, maxInt(bodyHeight-1, 2))
+		list := m.renderList(m.listWidth(), maxInt(bodyHeight-1, 2))
 		detail := m.renderDetail(m.detailWidth(), maxInt(bodyHeight-1, 2))
-		body = joinOverlay(list, detail, m.widthC-(m.detailWidth()+2))
+		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
 		extraLine = m.renderFilterBar()
 	default:
-		// List rows span the full terminal so the selection bar covers
-		// the entire row; the detail box is overlaid on the right.
-		list := m.renderList(m.widthC, bodyHeight)
+		list := m.renderList(m.listWidth(), bodyHeight)
 		detail := m.renderDetail(m.detailWidth(), bodyHeight)
-		offset := m.widthC - m.detailWidth()
-		body = joinOverlay(list, detail, offset)
+		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
 	}
 
 	content := header + "\n" + body

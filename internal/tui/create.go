@@ -275,5 +275,5 @@ func (m Model) renderCreateForm(height int) string {
 		b.WriteString(row + "\n")
 	}
 	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · space filter project/base · Enter create · Esc cancel"))
-	return m.theme.detailBox("create session", b.String(), maxInt(m.widthC*2/3, 60), height, false)
+	return m.theme.detailBox("create session", b.String(), maxInt(m.widthC*2/3, 60), height)
 }

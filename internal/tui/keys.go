@@ -4,8 +4,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // handleKey applies a key press in list mode. It is separate from
@@ -69,12 +67,9 @@ func focusCmd(d deps, row Row) tea.Cmd {
 
 func errStr(s string) error { return strErr(s) }
 
-// joinOverlay places the right panel over the tail of full-width left
-// lines. The left column may carry a full-row highlight bar; the box
-// is spliced in at the given cell offset with an ANSI-aware cut, so
-// the bar stays visible in the gap and the box edges stay aligned.
-func joinOverlay(left, right string, offset int) string {
-	if offset <= 0 {
+// joinHorizontalTop joins left and right panels, aligning tops.
+func joinHorizontalTop(left, right string, lw, rw int) string {
+	if rw <= 0 {
 		return left
 	}
 	ls, rs := strings.Split(left, "\n"), strings.Split(right, "\n")
@@ -86,9 +81,9 @@ func joinOverlay(left, right string, offset int) string {
 	for i := 0; i < height; i++ {
 		var l, r string
 		if i < len(ls) {
-			l = ansi.Truncate(pad(ls[i], offset), offset, "")
+			l = pad(ls[i], lw)
 		} else {
-			l = strings.Repeat(" ", offset)
+			l = strings.Repeat(" ", lw)
 		}
 		if i < len(rs) {
 			r = rs[i]

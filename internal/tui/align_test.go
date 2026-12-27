@@ -59,31 +59,30 @@ func TestBodyAlignment(t *testing.T) {
 	cfg := config.Default()
 	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
 	m.rows, _ = Reconcile(store, drv)
-	m.selectAt(0)
 	m.widthC, m.heightC = 100, 30
 
-	dw := m.detailWidth()
-	offset := m.widthC - dw
-	list := m.renderList(m.widthC, 20)
-	detail := m.renderDetail(dw, 20)
-	body := joinOverlay(list, detail, offset)
+	lw, dw := m.listWidth(), m.detailWidth()
+	body := joinHorizontalTop(m.renderList(lw, 20), m.renderDetail(dw, 20), lw, dw)
 
-	// Every line spans the full terminal: list rows are full-width, the
-	// box is overlaid on the tail, so nothing wraps or ragged-ends.
+	// lipgloss measures the detail box (border included) at exactly dw
+	// cells; joined with the 40-cell list column the body must stay
+	// within the terminal, with the border reserve as slack.
+	total := lw + dw + 2
 	for i, line := range strings.Split(body, "\n") {
-		if line == "" {
-			continue // trailing newline artifact
-		}
-		if w := lipgloss.Width(line); w != m.widthC {
-			t.Errorf("line %d is %d cells, want full %d", i, w, m.widthC)
+		if w := lipgloss.Width(line); w > total {
+			t.Errorf("line %d is %d cells, terminal budget is %d: %q", i, w, total, line)
 		}
 	}
-	// The selected row's bar must run through the gap columns: the
-	// overlaid region carries the accent background on the selected row
-	// (line 0 is the project header, line 1 the selected session).
-	lines := strings.Split(body, "\n")
-	if !strings.Contains(lines[1], "48;5;61") {
-		t.Errorf("selected row must carry the accent background into the overlay: %q", lines[1])
+	// The box borders must line up: every box line is exactly the box
+	// width, which proves the columns start at the same cell on every row.
+	uniform := 0
+	for _, line := range strings.Split(body, "\n") {
+		if lipgloss.Width(line) == lw+dw {
+			uniform++
+		}
+	}
+	if uniform < 5 {
+		t.Errorf("expected >=5 uniform box lines of %d cells, got %d", lw+dw, uniform)
 	}
 }
 

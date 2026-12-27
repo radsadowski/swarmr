@@ -75,25 +75,15 @@ func (t theme) stateLabel(state manifest.State) string {
 }
 
 // detailBox wraps content in a titled border box of the given width.
-// With accent set, the border and title take the selection color so a
-// highlighted session row reads across the full dashboard row.
-func (t theme) detailBox(title, content string, width, height int, accent bool) string {
-	border := lipgloss.Color("238")
-	titleText := t.header.Render(title)
-	if accent {
-		border = lipgloss.Color("61")
-		titleText = lipgloss.NewStyle().Bold(true).
-			Foreground(lipgloss.Color("15")).
-			Background(lipgloss.Color("61")).
-			Render(" " + title + " ")
-	}
+func (t theme) detailBox(title, content string, width, height int) string {
 	style := lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).
-		BorderForeground(border).
+		BorderForeground(lipgloss.Color("238")).
 		Width(width).
 		Height(height).
 		Padding(0, 1)
-	return style.Render(titleText + "\n" + content)
+	header := t.header.Render(title) + "\n"
+	return style.Render(header + content)
 }
 
 // truncate cuts a string to n display cells (ANSI-aware, so styled

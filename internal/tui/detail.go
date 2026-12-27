@@ -14,7 +14,7 @@ func (m Model) renderDetail(width, height int) string {
 	row, ok := m.selectedRow()
 	if !ok {
 		b.WriteString(m.theme.dim.Render("no session selected"))
-		return m.theme.detailBox("session", b.String(), width, height, false)
+		return m.theme.detailBox("session", b.String(), width, height)
 	}
 	mf := row.Manifest
 
@@ -45,8 +45,7 @@ func (m Model) renderDetail(width, height int) string {
 		field("event at", mf.Status.LastEventAt.Format(time.Kitchen))
 	}
 
-	accent := mf.SessionID == m.selected
-	return m.theme.detailBox("session · "+mf.Slug, b.String(), width, height, accent)
+	return m.theme.detailBox("session · "+mf.Slug, b.String(), width, height)
 }
 
 func zellijDesc(mf manifest.Manifest) string {

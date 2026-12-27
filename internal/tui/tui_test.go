@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -340,5 +341,72 @@ func TestVisibleFilter(t *testing.T) {
 	m.filter = ""
 	if len(m.visible()) != 2 {
 		t.Errorf("empty filter must show all")
+	}
+}
+
+func TestDetailPreviewShowsTail(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	mf := row("s1", "p", "one", "z", "terminal_1", 1)
+	m.rows = []Row{{Manifest: mf, Live: true}}
+	m.selected = "s1"
+	m.previewFor = "s1"
+	var lines []string
+	for i := 1; i <= 20; i++ {
+		lines = append(lines, fmt.Sprintf("line-%02d", i))
+	}
+	m.previewScreen = strings.Join(lines, "\n")
+	m.widthC, m.heightC = 100, 30
+
+	out := m.renderDetail(60, 30)
+	if !strings.Contains(out, "output") {
+		t.Error("detail panel must label the output section")
+	}
+	if !strings.Contains(out, "line-20") {
+		t.Error("preview must show the newest dump line")
+	}
+	if strings.Contains(out, "line-01") {
+		t.Error("preview must clip to the tail, oldest lines must not render")
+	}
+}
+
+func TestDetailPreviewPlaceholders(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{dumpText: "should not appear"}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.widthC, m.heightC = 100, 30
+
+	live := row("s1", "p", "one", "z", "terminal_1", 1)
+	m.rows = []Row{{Manifest: live, Live: true}}
+	m.selected = "s1"
+	m.previewFor = "s1"
+
+	// Dump error renders inside the panel, not as a global error.
+	m.previewErr = errStr("pane not found in session")
+	if out := m.renderDetail(60, 30); !strings.Contains(out, "output unavailable: pane not found in session") {
+		t.Error("dump error must render in the preview area")
+	}
+
+	// Dead pane shows the closed placeholder.
+	dead := row("s2", "p", "two", "z", "terminal_2", 2)
+	m.previewErr = nil
+	m.previewScreen = "should not appear"
+	m.rows = []Row{{Manifest: dead, Live: false}}
+	m.selected = "s2"
+	m.previewFor = "s2"
+	if out := m.renderDetail(60, 30); !strings.Contains(out, "pane closed") || strings.Contains(out, "should not appear") {
+		t.Error("dead pane must show a placeholder and no dump text")
+	}
+
+	// Manifest without a pane id shows the not-launched placeholder.
+	noPane := row("s3", "p", "three", "z", "", 3)
+	m.rows = []Row{{Manifest: noPane, Live: true}}
+	m.selected = "s3"
+	m.previewFor = "s3"
+	if out := m.renderDetail(60, 30); !strings.Contains(out, "no pane yet") {
+		t.Error("session without a pane id must show a placeholder")
 	}
 }

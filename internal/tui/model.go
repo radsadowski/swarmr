@@ -99,6 +99,13 @@ type Model struct {
 	inspectScreen string
 	inspectOffset int
 
+	// output preview for the detail panel: the tail of the selected
+	// session's pane screen. previewFor is the session id the stored
+	// text belongs to; snapshots for other ids are dropped as stale.
+	previewFor    string
+	previewScreen string
+	previewErr    error
+
 	note    string // transient feedback line
 	err     error
 	filter  string
@@ -243,6 +250,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		batch := []tea.Cmd{refreshCmd(m.deps), waitForActivity(m.deps)}
 		if m.mode == modeInspect {
 			batch = append(batch, m.inspectCmd())
+		} else if cmd := m.previewFetchCmd(); cmd != nil {
+			batch = append(batch, cmd)
 		}
 		return m, tea.Batch(batch...)
 
@@ -256,6 +265,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
+		}
+		// First rows or a selection the preview has not followed yet:
+		// load the output preview for the newly selected session.
+		if r, ok := m.selectedRow(); ok && r.Manifest.SessionID != m.previewFor {
+			if cmd := m.previewFetchCmd(); cmd != nil {
+				return m, cmd
+			}
+		}
+		return m, nil
+
+	case previewMsg:
+		// Stale guard: accept only the snapshot the preview currently
+		// targets; anything else belongs to an abandoned selection.
+		if msg.sessionID != m.previewFor {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.previewErr = msg.err
+			m.previewScreen = ""
+		} else {
+			m.previewErr = nil
+			m.previewScreen = msg.screen
 		}
 		return m, nil
 

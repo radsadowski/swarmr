@@ -48,7 +48,9 @@ func TestPRLinkInDetail(t *testing.T) {
 		t.Errorf("pr link missing from detail: %q", out)
 	}
 
-	// An empty lookup result keeps the field hidden.
+	// An empty lookup on a session with no known link keeps the field
+	// hidden (detached from the map the copies above share).
+	m.prLinks = map[string]prEntry{}
 	m3, _ := m.Update(prMsg{sessionID: "s1", at: time.Now()})
 	out = m3.(Model).renderDetail(70, 24)
 	if strings.Contains(out, "pr:") {
@@ -110,6 +112,57 @@ func TestPRPruneGoneSessions(t *testing.T) {
 	}
 	if _, ok := m.prLinks["s1"]; !ok {
 		t.Error("the live session's link must stay")
+	}
+}
+
+func TestPRLinkSeededFromManifest(t *testing.T) {
+	// Lookups disabled: the stored link alone must show the field.
+	m := prModel(t, nil)
+	m.rows[0].Manifest.PullRequestURL = "https://github.com/acme/widgets/pull/42"
+	m2, _ := m.Update(refreshMsg{rows: m.rows})
+	out := m2.(Model).renderDetail(70, 24)
+	if !strings.Contains(out, "pr:") || !strings.Contains(out, "pull/42") {
+		t.Errorf("stored link must seed the cache and render: %q", out)
+	}
+}
+
+func TestPRLinkPersistedToManifest(t *testing.T) {
+	m := prModel(t, nil)
+	if err := m.deps.store.Save(&m.rows[0].Manifest); err != nil {
+		t.Fatal(err)
+	}
+	key := m.rows[0].Manifest.ProjectKey()
+
+	// A discovered link returns a persist command that stores it.
+	m2, cmd := m.Update(prMsg{
+		sessionID: "s1",
+		url:       "https://github.com/acme/widgets/pull/42",
+		at:        time.Now(),
+	})
+	if cmd == nil {
+		t.Fatal("a discovered link must return a persist command")
+	}
+	cmd()
+	mf, err := m2.(Model).deps.store.Load(key, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mf.PullRequestURL != "https://github.com/acme/widgets/pull/42" {
+		t.Errorf("manifest PullRequestURL = %q, want the discovered link", mf.PullRequestURL)
+	}
+
+	// An empty lookup keeps the stored link and persists nothing.
+	m3, cmd2 := m2.(Model).Update(prMsg{sessionID: "s1", at: time.Now()})
+	if cmd2 != nil {
+		t.Error("an empty lookup must not persist")
+	}
+	out := m3.(Model).renderDetail(70, 24)
+	if !strings.Contains(out, "pull/42") {
+		t.Errorf("the last known link must stay cached: %q", out)
+	}
+	mf2, _ := m3.(Model).deps.store.Load(key, "s1")
+	if mf2.PullRequestURL != "https://github.com/acme/widgets/pull/42" {
+		t.Errorf("stored link must not be cleared, got %q", mf2.PullRequestURL)
 	}
 }
 

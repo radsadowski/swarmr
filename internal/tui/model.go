@@ -227,6 +227,27 @@ func (m *Model) prRefreshCmd() tea.Cmd {
 	}
 }
 
+// prPersistCmd records a discovered PR link on the session manifest.
+// The manifest is the durable cache: the link survives dashboard
+// restarts and is re-seeded from there on the next refresh. It is
+// replaced only by a new PR, never cleared.
+func prPersistCmd(d deps, sessionID, url string) tea.Cmd {
+	return func() tea.Msg {
+		mf, err := findBySessionID(d, sessionID)
+		if err != nil {
+			return nil // the session is gone; nothing to cache
+		}
+		if mf.PullRequestURL == url {
+			return nil
+		}
+		mf.PullRequestURL = url
+		if err := d.store.Save(mf); err != nil {
+			return errMsg{err: err}
+		}
+		return nil
+	}
+}
+
 // selectedRow returns the row under the cursor.
 func (m Model) selectedRow() (Row, bool) {
 	vis := m.visible()
@@ -344,6 +365,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		// Seed the PR-link cache from the manifests: stored links show
+		// immediately, before gh has been queried this run.
+		for i := range m.rows {
+			id := m.rows[i].Manifest.SessionID
+			if _, ok := m.prLinks[id]; ok {
+				continue
+			}
+			if url := m.rows[i].Manifest.PullRequestURL; url != "" {
+				if m.prLinks == nil {
+					m.prLinks = map[string]prEntry{}
+				}
+				m.prLinks[id] = prEntry{url: url, at: time.Now()}
+			}
+		}
 		m.prunePRLinks()
 		// First rows or a selection the preview has not followed yet:
 		// load the output preview for the newly selected session.
@@ -358,7 +393,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.prLinks == nil {
 			m.prLinks = map[string]prEntry{}
 		}
-		m.prLinks[msg.sessionID] = prEntry{url: msg.url, at: msg.at}
+		// A merged or closed PR stops resolving on gh; the last known
+		// link stays cached so it keeps showing and opening.
+		url := msg.url
+		if url == "" {
+			url = m.prLinks[msg.sessionID].url
+		}
+		m.prLinks[msg.sessionID] = prEntry{url: url, at: msg.at}
+		if msg.url != "" {
+			return m, prPersistCmd(m.deps, msg.sessionID, msg.url)
+		}
 		return m, nil
 
 	case previewMsg:

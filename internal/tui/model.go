@@ -10,6 +10,7 @@ import (
 	"swarmr/internal/config"
 	"swarmr/internal/gc"
 	"swarmr/internal/manifest"
+	"swarmr/internal/prlink"
 	"swarmr/internal/session"
 	"swarmr/internal/zellij"
 )
@@ -24,6 +25,12 @@ type deps struct {
 	// projectRoot is the repository new sessions belong to: the
 	// directory the dashboard was started in.
 	projectRoot string
+	// prLookup resolves the remote PR link for a worktree directory.
+	// A func field so tests can stub the gh call; nil disables lookups.
+	prLookup func(dir string) string
+	// openURL opens a URL in the web browser. A func field so tests
+	// can stub the exec; nil disables the shortcut.
+	openURL func(url string) error
 }
 
 // currentProjectRoot returns the repository new sessions belong to.
@@ -112,14 +119,22 @@ type Model struct {
 	widthC  int
 	heightC int
 	theme   theme
+
+	// noticeText is the message the modeNotice modal shows.
+	noticeText string
+
+	// prLinks caches remote PR links keyed by session id. The detail
+	// panel shows a session's link while it stays fresh.
+	prLinks map[string]prEntry
 }
 
 // New builds the dashboard model. projectRoot is the repository new
 // sessions are created in (empty: derive from the working directory).
 func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config, projectRoot string) Model {
 	return Model{
-		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot},
+		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot, prLookup: prlink.Lookup, openURL: openBrowser},
 		theme:           newTheme(cfg),
+		prLinks:         map[string]prEntry{},
 		createInput:     newInput("session name, e.g. fix-login"),
 		createDescInput: newInput("what is this session for?"),
 		promptInput:     newInput("prompt to send to the agent, Enter to send"),
@@ -136,6 +151,25 @@ type refreshMsg struct {
 type activityMsg struct{} // fsnotify or ticker fired
 type errMsg struct{ err error }
 
+// prMsg carries one remote PR link lookup result.
+type prMsg struct {
+	sessionID string
+	url       string
+	at        time.Time
+}
+
+// prEntry is one cached PR link lookup for a session. pending marks a
+// lookup in flight so the refresh loop does not stack gh calls.
+type prEntry struct {
+	url     string
+	at      time.Time
+	pending bool
+}
+
+// prTTL is how long a cached PR link stays fresh; the dashboard
+// re-queries gh at most this often for the selected session.
+const prTTL = 30 * time.Second
+
 // Init starts the refresh loop.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(refreshCmd(m.deps), waitForActivity(m.deps))
@@ -146,6 +180,71 @@ func refreshCmd(d deps) tea.Cmd {
 	return func() tea.Msg {
 		rows, err := Reconcile(d.store, d.driver)
 		return refreshMsg{rows: rows, err: err}
+	}
+}
+
+// prunePRLinks drops cached PR links for sessions that no longer exist.
+func (m *Model) prunePRLinks() {
+	if len(m.prLinks) == 0 {
+		return
+	}
+	alive := make(map[string]bool, len(m.rows))
+	for _, r := range m.rows {
+		alive[r.Manifest.SessionID] = true
+	}
+	for id := range m.prLinks {
+		if !alive[id] {
+			delete(m.prLinks, id)
+		}
+	}
+}
+
+// prRefreshCmd starts a PR-link lookup for the selected session when no
+// fresh result is cached and none is in flight. The lookup runs off the
+// update loop; a branch without a PR (or a failed call) caches an empty
+// link until the TTL expires, so gh is queried at most once per TTL.
+func (m *Model) prRefreshCmd() tea.Cmd {
+	if m.deps.prLookup == nil {
+		return nil
+	}
+	row, ok := m.selectedRow()
+	if !ok || row.Manifest.Worktree.Path == "" {
+		return nil
+	}
+	id := row.Manifest.SessionID
+	e := m.prLinks[id]
+	if e.pending || time.Since(e.at) < prTTL {
+		return nil
+	}
+	if m.prLinks == nil {
+		m.prLinks = map[string]prEntry{}
+	}
+	m.prLinks[id] = prEntry{url: e.url, at: e.at, pending: true}
+	wt := row.Manifest.Worktree.Path
+	lookup := m.deps.prLookup
+	return func() tea.Msg {
+		return prMsg{sessionID: id, url: lookup(wt), at: time.Now()}
+	}
+}
+
+// prPersistCmd records a discovered PR link on the session manifest.
+// The manifest is the durable cache: the link survives dashboard
+// restarts and is re-seeded from there on the next refresh. It is
+// replaced only by a new PR, never cleared.
+func prPersistCmd(d deps, sessionID, url string) tea.Cmd {
+	return func() tea.Msg {
+		mf, err := findBySessionID(d, sessionID)
+		if err != nil {
+			return nil // the session is gone; nothing to cache
+		}
+		if mf.PullRequestURL == url {
+			return nil
+		}
+		mf.PullRequestURL = url
+		if err := d.store.Save(mf); err != nil {
+			return errMsg{err: err}
+		}
+		return nil
 	}
 }
 
@@ -266,12 +365,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		// Seed the PR-link cache from the manifests: stored links show
+		// immediately, before gh has been queried this run.
+		for i := range m.rows {
+			id := m.rows[i].Manifest.SessionID
+			if _, ok := m.prLinks[id]; ok {
+				continue
+			}
+			if url := m.rows[i].Manifest.PullRequestURL; url != "" {
+				if m.prLinks == nil {
+					m.prLinks = map[string]prEntry{}
+				}
+				m.prLinks[id] = prEntry{url: url, at: time.Now()}
+			}
+		}
+		m.prunePRLinks()
 		// First rows or a selection the preview has not followed yet:
 		// load the output preview for the newly selected session.
 		if r, ok := m.selectedRow(); ok && r.Manifest.SessionID != m.previewFor {
 			if cmd := m.previewFetchCmd(); cmd != nil {
 				return m, cmd
 			}
+		}
+		return m, m.prRefreshCmd()
+
+	case prMsg:
+		if m.prLinks == nil {
+			m.prLinks = map[string]prEntry{}
+		}
+		// A merged or closed PR stops resolving on gh; the last known
+		// link stays cached so it keeps showing and opening.
+		url := msg.url
+		if url == "" {
+			url = m.prLinks[msg.sessionID].url
+		}
+		m.prLinks[msg.sessionID] = prEntry{url: url, at: msg.at}
+		if msg.url != "" {
+			return m, prPersistCmd(m.deps, msg.sessionID, msg.url)
 		}
 		return m, nil
 
@@ -421,6 +551,10 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		return m, nil
 
+	case modeNotice:
+		m.mode = modeList
+		return m, nil
+
 	default:
 		return m.handleKey(key)
 	}
@@ -445,6 +579,8 @@ func (m Model) View() tea.View {
 		body = m.renderGC(bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
+	case modeNotice:
+		body = m.renderNotice(m.widthC, bodyHeight)
 	case modeInspect:
 		body = m.renderInspect(bodyHeight)
 	case modeCreate:
@@ -505,10 +641,12 @@ func (m Model) footer() string {
 		return m.theme.dim.Render("j/k select item · Enter remove · Esc cancel")
 	case modeHelp:
 		return m.theme.dim.Render("any key closes help")
+	case modeNotice:
+		return m.theme.dim.Render("any key closes")
 	case modeInspect:
 		return m.theme.dim.Render("j/k scroll · esc back · updates every second")
 	default:
-		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · G gc · / filter · ? help · q quit")
+		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · o open pr · G gc · / filter · ? help · q quit")
 	}
 }
 

@@ -120,6 +120,9 @@ type Model struct {
 	heightC int
 	theme   theme
 
+	// noticeText is the message the modeNotice modal shows.
+	noticeText string
+
 	// prLinks caches remote PR links keyed by session id. The detail
 	// panel shows a session's link while it stays fresh.
 	prLinks map[string]prEntry
@@ -504,6 +507,10 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		return m, nil
 
+	case modeNotice:
+		m.mode = modeList
+		return m, nil
+
 	default:
 		return m.handleKey(key)
 	}
@@ -528,6 +535,8 @@ func (m Model) View() tea.View {
 		body = m.renderGC(bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
+	case modeNotice:
+		body = m.renderNotice(m.widthC, bodyHeight)
 	case modeInspect:
 		body = m.renderInspect(bodyHeight)
 	case modeCreate:
@@ -588,6 +597,8 @@ func (m Model) footer() string {
 		return m.theme.dim.Render("j/k select item · Enter remove · Esc cancel")
 	case modeHelp:
 		return m.theme.dim.Render("any key closes help")
+	case modeNotice:
+		return m.theme.dim.Render("any key closes")
 	case modeInspect:
 		return m.theme.dim.Render("j/k scroll · esc back · updates every second")
 	default:

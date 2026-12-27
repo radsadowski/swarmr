@@ -17,8 +17,8 @@ func openBrowser(url string) error {
 }
 
 // openPRLink opens the selected session's remote PR link in the web
-// browser. Without a known link it only reports a note, so the key is
-// always safe to press.
+// browser. Without a known link it opens the notice modal saying so;
+// the key is always safe to press.
 func (m Model) openPRLink() (tea.Model, tea.Cmd) {
 	row, ok := m.selectedRow()
 	if !ok {
@@ -26,7 +26,10 @@ func (m Model) openPRLink() (tea.Model, tea.Cmd) {
 	}
 	link := m.prLinks[row.Manifest.SessionID].url
 	if link == "" {
-		return m, reportNote("no pull request link for " + row.Manifest.Slug + " yet")
+		m.mode = modeNotice
+		m.noticeText = row.Manifest.Slug + " has no open pull request on the remote.\n\n" +
+			"the pr field appears in the session details once the agent opens one."
+		return m, nil
 	}
 	open := m.deps.openURL
 	if open == nil {

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"swarmr/internal/config"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
@@ -157,12 +159,27 @@ func TestOpenPRKeyWithoutLink(t *testing.T) {
 		return nil
 	}
 
-	_, cmd := m.handleKey("o")
-	msg, ok := cmd().(actionMsg)
-	if !ok || msg.err != nil {
-		t.Fatalf("want a note-only actionMsg, got %+v (%T)", msg, msg)
+	// Pressing o without a link opens the notice modal instead.
+	m2, _ := m.handleKey("o")
+	mm := m2.(Model)
+	if mm.mode != modeNotice {
+		t.Fatalf("pressing o without a link must open the notice modal, mode = %d", mm.mode)
+	}
+	if !strings.Contains(mm.noticeText, "one") {
+		t.Errorf("notice must name the session: %q", mm.noticeText)
+	}
+	out := mm.renderNotice(80, 24)
+	if !strings.Contains(out, "no pull request") || !strings.Contains(out, "one") {
+		t.Errorf("modal must say there is no remote PR: %q", out)
 	}
 	if opened != 0 {
 		t.Errorf("nothing to open, but the browser was called %d times", opened)
+	}
+
+	// Any key closes the modal and returns to the list.
+	m3, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	mmm := m3.(Model)
+	if mmm.mode != modeList {
+		t.Errorf("any key must close the notice modal, mode = %d", mmm.mode)
 	}
 }

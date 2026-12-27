@@ -61,23 +61,6 @@ func (m Model) renderKill(height int) string {
 	return clipLines(b.String(), height)
 }
 
-// renderGC renders the gc item list.
-func (m Model) renderGC(height int) string {
-	var b strings.Builder
-	b.WriteString(m.theme.header.Render("gc — stale manifests and orphaned worktrees") + "\n\n")
-	for i, item := range m.gcItems {
-		prefix := "  "
-		style := lipglossPlain
-		if i == m.gcIndex {
-			prefix = "> "
-			style = m.theme.selected
-		}
-		b.WriteString(style.Render(prefix+item.label) + "\n")
-	}
-	b.WriteString("\n" + m.theme.dim.Render("Enter removes the selected item only. Dirty worktrees refuse."))
-	return clipLines(b.String(), height)
-}
-
 // rowByID finds a row by manifest session id.
 func (m Model) rowByID(id string) (Row, bool) {
 	for _, r := range m.rows {

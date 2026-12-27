@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"swarmr/internal/config"
+	"swarmr/internal/gc"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
 	"swarmr/internal/zellij"
@@ -84,7 +85,7 @@ type Model struct {
 
 	killIndex  int
 	killTarget string
-	gcItems    []gcItem
+	gcItems    []gc.Item
 	gcIndex    int
 
 	note    string // transient feedback line

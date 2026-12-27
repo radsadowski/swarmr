@@ -21,14 +21,14 @@ type fakeDriver struct {
 	closedTabs  []int
 }
 
-func (f *fakeDriver) ListSessions() ([]zellij.Session, error)                       { return nil, nil }
-func (f *fakeDriver) ListPanes(string) ([]zellij.Pane, error)                       { return nil, nil }
-func (f *fakeDriver) ListTabs(string) ([]zellij.Tab, error)                         { return nil, nil }
-func (f *fakeDriver) NewFloatingPane(string, []string) (string, error)              { return "", nil }
-func (f *fakeDriver) WriteChars(string, string, string) error                       { return nil }
-func (f *fakeDriver) WriteCharsChecked(_, _, _ string, _ string) error              { return nil }
-func (f *fakeDriver) SendKeys(string, string, ...string) error                      { return nil }
-func (f *fakeDriver) GoToTab(string, int) error                                     { return nil }
+func (f *fakeDriver) ListSessions() ([]zellij.Session, error)          { return nil, nil }
+func (f *fakeDriver) ListPanes(string) ([]zellij.Pane, error)          { return nil, nil }
+func (f *fakeDriver) ListTabs(string) ([]zellij.Tab, error)            { return nil, nil }
+func (f *fakeDriver) NewFloatingPane(string, []string) (string, error) { return "", nil }
+func (f *fakeDriver) WriteChars(string, string, string) error          { return nil }
+func (f *fakeDriver) WriteCharsChecked(_, _, _ string, _ string) error { return nil }
+func (f *fakeDriver) SendKeys(string, string, ...string) error         { return nil }
+func (f *fakeDriver) GoToTab(string, int) error                        { return nil }
 func (f *fakeDriver) ClosePane(_, paneID string) error {
 	f.closedPanes = append(f.closedPanes, paneID)
 	return nil
@@ -66,7 +66,9 @@ func newTestManager(t *testing.T) (*Manager, *manifest.Store, *fakeDriver) {
 	store := manifest.NewStoreAt(t.TempDir())
 	drv := &fakeDriver{}
 	cfg := config.Default()
-	return New(store, drv, cfg), store, drv
+	mgr := New(store, drv, cfg)
+	mgr.SetLookPath(func(string) (string, error) { return "/fake/kimchi", nil })
+	return mgr, store, drv
 }
 
 func TestSlug(t *testing.T) {

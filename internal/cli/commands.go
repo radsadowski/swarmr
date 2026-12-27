@@ -9,9 +9,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"swarmr/internal/config"
+	"swarmr/internal/gitutil"
 	"swarmr/internal/hooks"
 	"swarmr/internal/launcher"
 	"swarmr/internal/manifest"
+	"swarmr/internal/session"
+	"swarmr/internal/zellij"
 )
 
 // newHookCmd must never fail the agent: it always exits 0 and prints
@@ -91,7 +94,12 @@ func newSessionCmd() *cobra.Command {
 		Use:   "session",
 		Short: "List and manage agent sessions",
 	}
-	cmd.AddCommand(&cobra.Command{
+	cmd.AddCommand(newSessionListCmd(), newSessionNewCmd(), newSessionCloseCmd(), newSessionStopCmd())
+	return cmd
+}
+
+func newSessionListCmd() *cobra.Command {
+	return &cobra.Command{
 		Use:   "list",
 		Short: "List known sessions",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -112,6 +120,163 @@ func newSessionCmd() *cobra.Command {
 			}
 			return w.Flush()
 		},
-	})
+	}
+}
+
+var (
+	sessionSlug    string
+	sessionProject string
+	sessionAgent   string
+	cleanupChoice  string
+)
+
+func newSessionNewCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "new --slug <name>",
+		Short: "Create a session: worktree, branch, zellij tab, agent",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := resolveProject()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			store, err := manifest.NewStore()
+			if err != nil {
+				return err
+			}
+			mgr := session.New(store, zellij.NewExecDriver(), cfg)
+			mf, err := mgr.Create(session.CreateOpts{Root: root, Slug: sessionSlug, AgentKind: sessionAgent})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("created session %s\n", mf.Slug)
+			fmt.Printf("  branch:  %s\n", mf.Worktree.Branch)
+			fmt.Printf("  worktree: %s\n", mf.Worktree.Path)
+			fmt.Printf("  tab:     %d in zellij session %s\n", mf.Zellij.TabID, mf.Zellij.Session)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&sessionSlug, "slug", "", "session name (slugified)")
+	cmd.Flags().StringVar(&sessionProject, "project", "", "project root (default: current repository)")
+	cmd.Flags().StringVar(&sessionAgent, "agent", "kimchi", "agent kind")
+	_ = cmd.MarkFlagRequired("slug")
 	return cmd
+}
+
+func newSessionCloseCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "close --slug <name>",
+		Short: "Stop a session and apply a cleanup choice",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := resolveProject()
+			if err != nil {
+				return err
+			}
+			action, err := parseCleanup(cleanupChoice)
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			store, err := manifest.NewStore()
+			if err != nil {
+				return err
+			}
+			mgr := session.New(store, zellij.NewExecDriver(), cfg)
+			mf, err := findBySlugCLI(store, root, sessionSlug)
+			if err != nil {
+				return err
+			}
+			if err := mgr.Close(mf, action); err != nil {
+				return err
+			}
+			fmt.Printf("closed %s (%s)\n", mf.Slug, cleanupChoice)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&sessionSlug, "slug", "", "session slug")
+	cmd.Flags().StringVar(&sessionProject, "project", "", "project root (default: current repository)")
+	cmd.Flags().StringVar(&cleanupChoice, "cleanup", "keep", "remove | keep | keep-branch")
+	_ = cmd.MarkFlagRequired("slug")
+	return cmd
+}
+
+func newSessionStopCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "stop --slug <name>",
+		Short: "Stop a session without touching the worktree or branch",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := resolveProject()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			store, err := manifest.NewStore()
+			if err != nil {
+				return err
+			}
+			mgr := session.New(store, zellij.NewExecDriver(), cfg)
+			mf, err := findBySlugCLI(store, root, sessionSlug)
+			if err != nil {
+				return err
+			}
+			if err := mgr.Stop(mf); err != nil {
+				return err
+			}
+			fmt.Printf("stopped %s (worktree kept)\n", mf.Slug)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&sessionSlug, "slug", "", "session slug")
+	cmd.Flags().StringVar(&sessionProject, "project", "", "project root (default: current repository)")
+	_ = cmd.MarkFlagRequired("slug")
+	return cmd
+}
+
+func resolveProject() (string, error) {
+	if sessionProject != "" {
+		return sessionProject, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	repo, err := gitutil.Open(wd)
+	if err != nil {
+		return "", fmt.Errorf("--project not given and %s is not a git repository", wd)
+	}
+	return repo.Dir(), nil
+}
+
+func findBySlugCLI(store *manifest.Store, root, slug string) (*manifest.Manifest, error) {
+	all, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if all[i].Slug == session.Slug(slug) && all[i].Project.Root == root {
+			return &all[i], nil
+		}
+	}
+	return nil, fmt.Errorf("no session %q in %s", slug, root)
+}
+
+func parseCleanup(s string) (session.CleanupAction, error) {
+	switch s {
+	case "remove":
+		return session.CleanupRemoveWorktree, nil
+	case "keep":
+		return session.CleanupKeepWorktree, nil
+	case "keep-branch":
+		return session.CleanupKeepDeleteBranch, nil
+	}
+	return 0, fmt.Errorf("cleanup must be remove, keep, or keep-branch")
 }

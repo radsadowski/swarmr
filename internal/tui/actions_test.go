@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"swarmr/internal/config"
+	"swarmr/internal/gc"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
 	"swarmr/internal/zellij"
@@ -246,11 +247,11 @@ func TestGcView(t *testing.T) {
 	if len(mm.gcItems) < 2 {
 		t.Fatalf("expected dead manifest + orphan worktree, got %+v", mm.gcItems)
 	}
-	kinds := map[gcKind]bool{}
+	kinds := map[gc.Kind]bool{}
 	for _, it := range mm.gcItems {
-		kinds[it.kind] = true
+		kinds[it.Kind] = true
 	}
-	if !kinds[gcManifestKind] || !kinds[gcWorktreeKind] {
+	if !kinds[gc.ManifestKind] || !kinds[gc.WorktreeKind] {
 		t.Errorf("both item kinds expected: %+v", mm.gcItems)
 	}
 
@@ -266,7 +267,7 @@ func TestGcView(t *testing.T) {
 			t.Fatalf("gc remove failed: %v", am.err)
 		}
 	}
-	after, _ := collectGC(m.deps)
+	after, _ := gc.Collect(m.deps.store, m.deps.mgr, m.deps.cfg)
 	if len(after) != before-1 {
 		t.Errorf("gc must remove exactly the selected item: %d -> %d", before, len(after))
 	}
@@ -278,18 +279,18 @@ func TestGcView(t *testing.T) {
 	}
 }
 
-func containsGCManifest(items []gcItem, slug string) bool {
+func containsGCManifest(items []gc.Item, slug string) bool {
 	for _, it := range items {
-		if it.kind == gcManifestKind && strings.Contains(it.label, slug) {
+		if it.Kind == gc.ManifestKind && strings.Contains(it.Label, slug) {
 			return true
 		}
 	}
 	return false
 }
 
-func containsGCWorktree(items []gcItem, slug string) bool {
+func containsGCWorktree(items []gc.Item, slug string) bool {
 	for _, it := range items {
-		if it.kind == gcWorktreeKind && strings.Contains(it.label, slug) {
+		if it.Kind == gc.WorktreeKind && strings.Contains(it.Label, slug) {
 			return true
 		}
 	}

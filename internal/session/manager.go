@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,13 +30,19 @@ const (
 
 // Manager creates, lists, and closes agent sessions.
 type Manager struct {
-	store  *manifest.Store
-	driver zellij.Driver
-	cfg    config.Config
+	store    *manifest.Store
+	driver   zellij.Driver
+	cfg      config.Config
+	lookPath func(string) (string, error)
 }
 
 func New(store *manifest.Store, driver zellij.Driver, cfg config.Config) *Manager {
-	return &Manager{store: store, driver: driver, cfg: cfg}
+	return &Manager{store: store, driver: driver, cfg: cfg, lookPath: exec.LookPath}
+}
+
+// SetLookPath overrides PATH lookups. For tests.
+func (m *Manager) SetLookPath(fn func(string) (string, error)) {
+	m.lookPath = fn
 }
 
 var slugRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -96,6 +103,10 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	}
 	if o.AgentKind != "kimchi" {
 		return nil, fmt.Errorf("unknown agent kind %q (day 1 supports kimchi)", o.AgentKind)
+	}
+	// Preflight: the tab will run the agent; fail before opening anything.
+	if _, err := m.lookPath("kimchi"); err != nil {
+		return nil, fmt.Errorf("kimchi not found on PATH: %w", err)
 	}
 
 	// Find an existing manifest for this slug in this project.

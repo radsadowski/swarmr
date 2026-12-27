@@ -1,17 +1,17 @@
-# swarmr
+# 🐝 swarmr
 
 Manage AI coding agent sessions in zellij tabs.
 
 `swarmr` runs one agent session per zellij tab. Each session gets its own git worktree and branch. A floating dashboard shows every session on this machine with live status.
 
-## What it does
+## ✨ What it does
 
 - Each session runs in a zellij tab. The tab gets a worktree at `.worktrees/<slug>` and a branch at `swarmr/<slug>` in your repository.
 - The agent reports hook events. `swarmr` turns them into live status states.
 - Bare `swarmr` inside zellij opens a floating dashboard. The dashboard lists every session on this machine, across all projects.
 - Kimchi is the day-1 agent. The hook integration writes Claude-format hooks. When Claude Code shares the same settings file, run `swarmr init --minimal`.
 
-## Prerequisites
+## ✅ Prerequisites
 
 - [zellij](https://zellij.dev) 0.45 or later (`swarmr` uses `list-panes --json` and session targeting)
 - git on PATH
@@ -20,15 +20,15 @@ Manage AI coding agent sessions in zellij tabs.
 
 Run `swarmr doctor` to check all of these.
 
-## Install
+## 📦 Install
 
-### Homebrew (macOS / Linux)
+### 🍺 Homebrew (macOS / Linux)
 
 ```sh
 brew install radsadowski/swarmr/swarmr
 ```
 
-### From source
+### 🔨 From source
 
 ```sh
 make install
@@ -38,7 +38,7 @@ This builds the binary and copies it to `~/.local/bin`. The Makefile warns you w
 
 For development, run `make check` before committing. It runs `go vet` and the full test suite.
 
-### Releases (maintainers)
+### 🏷️ Releases (maintainers)
 
 In the `swarmr` repository, add the Actions secret `HOMEBREW_TAP_TOKEN` in **Settings → Secrets and variables → Actions**. Use a fine-grained token scoped to `radsadowski/homebrew-swarmr` only, with **Contents: Read and write**.
 
@@ -51,7 +51,7 @@ scripts/release.sh 0.1.1
 
 Replace `0.1.1` with the next stable version. The script checks the code and pushes the version tag. The **Release to Homebrew** workflow then runs `make check`, updates the tap, and creates the GitHub release. Release one version at a time. If publication fails, fix the cause and rerun the failed workflow in the Actions tab. Do not move or recreate the tag.
 
-## Quick start
+## 🚀 Quick start
 
 1. Start a zellij session. Bare `swarmr` needs one.
 2. Install the hook integration:
@@ -91,7 +91,7 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
    swarmr session close --slug fix-login --cleanup remove
    ```
 
-## Command reference
+## 📖 Command reference
 
 | Command | What it does |
 |---|---|
@@ -107,7 +107,7 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
 | `swarmr gc` | List stale manifests and orphaned worktrees. Removal runs in the dashboard: press `G`. |
 | `swarmr doctor` | Check the environment: zellij, kimchi, git, hook config, state dir. |
 
-## How it works
+## 🧩 How it works
 
 ```mermaid
 flowchart LR
@@ -147,7 +147,7 @@ Every session manifest stores the current state. Hook events drive it:
 
 Two known limits. `planning` is a heuristic trigger. `waiting` covers both a finished turn and a blocked approval.
 
-## Configuration and state
+## ⚙️ Configuration and state
 
 Config file: `$XDG_CONFIG_HOME/swarmr/config.toml`, or `~/.config/swarmr/config.toml` by default. Every key is optional. A missing file means all defaults.
 
@@ -162,7 +162,7 @@ Config file: `$XDG_CONFIG_HOME/swarmr/config.toml`, or `~/.config/swarmr/config.
 
 State directory: `$XDG_STATE_HOME/swarmr`, or `~/.local/state/swarmr` by default. Each project gets a directory under `projects/`. Session manifests live at `projects/<project-key>/sessions/<session-id>.json`.
 
-## Troubleshooting
+## 🩺 Troubleshooting
 
 - Run `swarmr doctor` first. It prints one line per check with a fix hint for every failure.
 - Outside zellij, bare `swarmr` cannot open the floating pane. Use `swarmr tui` instead.

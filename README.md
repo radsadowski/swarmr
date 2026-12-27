@@ -25,7 +25,7 @@ Run `swarmr doctor` to check all of these.
 ### Homebrew (macOS / Linux)
 
 ```sh
-brew install radosadowski/swarmr
+brew install radsadowski/swarmr/swarmr
 ```
 
 ### From source
@@ -37,6 +37,19 @@ make install
 This builds the binary and copies it to `~/.local/bin`. The Makefile warns you when that directory is not on your PATH.
 
 For development, run `make check` before committing. It runs `go vet` and the full test suite.
+
+### Releases (maintainers)
+
+In the `swarmr` repository, add the Actions secret `HOMEBREW_TAP_TOKEN` in **Settings → Secrets and variables → Actions**. Use a fine-grained token scoped to `radsadowski/homebrew-swarmr` only, with **Contents: Read and write**.
+
+From a clean, up-to-date checkout of `main`, run:
+
+```sh
+scripts/release.sh 0.1.1 --dry-run
+scripts/release.sh 0.1.1
+```
+
+Replace `0.1.1` with the next stable version. The script checks the code and pushes the version tag. The **Release to Homebrew** workflow then runs `make check`, updates the tap, and creates the GitHub release. Release one version at a time. If publication fails, fix the cause and rerun the failed workflow in the Actions tab. Do not move or recreate the tag.
 
 ## Quick start
 

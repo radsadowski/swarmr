@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"swarmr/internal/config"
+	"swarmr/internal/gitutil"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
 	"swarmr/internal/tui"
@@ -28,7 +29,13 @@ func newTuiCmd() *cobra.Command {
 			}
 			driver := zellij.NewExecDriver()
 			mgr := session.New(store, driver, cfg)
-			return tui.Run(store, driver, mgr, cfg)
+			root := ""
+			if wd, err := os.Getwd(); err == nil {
+				if repo, err := gitutil.Open(wd); err == nil {
+					root = repo.Dir()
+				}
+			}
+			return tui.Run(store, driver, mgr, cfg, root)
 		},
 	}
 }

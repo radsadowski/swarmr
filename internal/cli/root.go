@@ -19,9 +19,9 @@ func notYet(name string) func(cmd *cobra.Command, args []string) error {
 
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
-		Use:          "swarmr",
-		Short:        "Manage AI agent sessions in zellij tabs",
-		Long:         "swarmr manages AI coding agent sessions (Kimchi first) as zellij tabs.\n" +
+		Use:   "swarmr",
+		Short: "Manage AI agent sessions in zellij tabs",
+		Long: "swarmr manages AI coding agent sessions (Kimchi first) as zellij tabs.\n" +
 			"Each session gets a git worktree and its own branch. A floating dashboard\n" +
 			"shows every session on this machine with its live status.",
 		SilenceUsage: true,

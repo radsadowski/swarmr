@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"os"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
 	"swarmr/internal/config"
@@ -18,26 +20,90 @@ type deps struct {
 	driver zellij.Driver
 	mgr    *session.Manager
 	cfg    config.Config
+	// projectRoot is the repository new sessions belong to: the
+	// directory the dashboard was started in.
+	projectRoot string
+}
+
+// currentProjectRoot returns the repository new sessions belong to.
+func (d deps) currentProjectRoot() string {
+	if d.projectRoot != "" {
+		return d.projectRoot
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	repo, err := openRepo(wd)
+	if err != nil {
+		return ""
+	}
+	return repo.Dir()
+}
+
+func findBySessionID(d deps, id string) (*manifest.Manifest, error) {
+	all, err := d.store.List()
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if all[i].SessionID == id {
+			return &all[i], nil
+		}
+	}
+	return nil, errStr("no manifest for session " + id)
+}
+
+func reportNote(note string) tea.Cmd {
+	return func() tea.Msg { return actionMsg{note: note} }
+}
+
+func reportErr(err error) tea.Cmd {
+	return func() tea.Msg { return actionMsg{err: err} }
+}
+
+func newInput(placeholder string) textinput.Model {
+	ti := textinput.New()
+	ti.Placeholder = placeholder
+	ti.Prompt = "> "
+	return ti
 }
 
 // Model is the dashboard state.
 type Model struct {
 	deps deps
 
-	rows        []Row
-	selected    string // selected session id, stable across refreshes
-	selIndex    int    // fallback index when the id is gone
-	widthC, heightC int
-	err         error
-	filter      string // chunk 6: substring filter on slug/project
-	theme       theme
+	rows     []Row
+	selected string // selected session id, stable across refreshes
+	selIndex int    // fallback index when the id is gone
+
+	mode        mode
+	createInput textinput.Model
+	promptInput textinput.Model
+	filterInput textinput.Model
+
+	killIndex  int
+	killTarget string
+	gcItems    []gcItem
+	gcIndex    int
+
+	note    string // transient feedback line
+	err     error
+	filter  string
+	widthC  int
+	heightC int
+	theme   theme
 }
 
-// New builds the dashboard model.
-func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config) Model {
+// New builds the dashboard model. projectRoot is the repository new
+// sessions are created in (empty: derive from the working directory).
+func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config, projectRoot string) Model {
 	return Model{
-		deps:  deps{store: store, driver: driver, mgr: mgr, cfg: cfg},
-		theme: newTheme(cfg),
+		deps:        deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot},
+		theme:       newTheme(cfg),
+		createInput: newInput("session name, e.g. fix-login"),
+		promptInput: newInput("prompt to send to the agent, Enter to send"),
+		filterInput: newInput("filter by slug or project"),
 	}
 }
 
@@ -47,7 +113,7 @@ type refreshMsg struct {
 	rows []Row
 	err  error
 }
-type activityMsg struct{} // fsnotify or tick fired
+type activityMsg struct{} // fsnotify or ticker fired
 type errMsg struct{ err error }
 
 // Init starts the refresh loop.
@@ -60,17 +126,6 @@ func refreshCmd(d deps) tea.Cmd {
 	return func() tea.Msg {
 		rows, err := Reconcile(d.store, d.driver)
 		return refreshMsg{rows: rows, err: err}
-	}
-}
-
-// waitForActivity coalesces fsnotify events and a 1s ticker into
-// activityMsg. The ticker guarantees liveness checks even when no hook
-// writes anything (dead panes, closed sessions).
-func waitForActivity(d deps) tea.Cmd {
-	ch := activityChan(d)
-	return func() tea.Msg {
-		<-ch
-		return activityMsg{}
 	}
 }
 
@@ -101,18 +156,14 @@ func (m Model) selectedIndex() int {
 	return m.selIndex
 }
 
-// visible applies the filter (chunk 6) and returns display order.
+// visible applies the filter and returns display order.
 func (m Model) visible() []Row {
 	if m.filter == "" {
 		return m.rows
 	}
-	f := ""
-	for _, r := range m.filter {
-		f += string(r)
-	}
 	var out []Row
 	for _, row := range m.rows {
-		if containsFold(row.Manifest.Slug, f) || containsFold(row.Manifest.Project.Name, f) {
+		if containsFold(row.Manifest.Slug, m.filter) || containsFold(row.Manifest.Project.Name, m.filter) {
 			out = append(out, row)
 		}
 	}
@@ -120,7 +171,7 @@ func (m Model) visible() []Row {
 }
 
 func containsFold(s, sub string) bool {
-	return len(sub) == 0 || len(s) >= len(sub) && indexOfFold(s, sub) >= 0
+	return len(sub) == 0 || (len(s) >= len(sub) && indexOfFold(s, sub) >= 0)
 }
 
 func indexOfFold(s, sub string) int {
@@ -181,7 +232,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case refreshMsg:
 		m.rows = msg.rows
 		m.err = msg.err
-		// Keep the cursor on the same session across refreshes.
 		if m.selected != "" {
 			for i, row := range m.rows {
 				if row.Manifest.SessionID == m.selected {
@@ -192,14 +242,114 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case actionMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			m.note = ""
+		} else {
+			m.err = nil
+			m.note = msg.note
+		}
+		return m, nil
+
+	case killDoneMsg:
+		if msg.err != nil {
+			m.err = msg.err
+		} else {
+			m.note = "session stopped"
+		}
+		return m, refreshCmd(m.deps)
+
+	case createDoneMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			return m, refreshCmd(m.deps)
+		}
+		m.note = "created " + msg.mf.Slug
+		return m, refreshCmd(m.deps)
+
 	case errMsg:
 		m.err = msg.err
 		return m, nil
 
 	case tea.KeyPressMsg:
-		return m.handleKey(msg.String())
+		return m.handleModeKey(msg)
 	}
 	return m, nil
+}
+
+// handleModeKey routes key presses per mode.
+func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	switch m.mode {
+	case modeCreate:
+		switch key {
+		case "enter":
+			return m.submitCreate()
+		case "esc":
+			return m.cancelToModeList()
+		}
+		var cmd tea.Cmd
+		m.createInput, cmd = m.createInput.Update(msg)
+		return m, cmd
+
+	case modePrompt:
+		switch key {
+		case "enter":
+			return m.submitPrompt()
+		case "esc":
+			return m.cancelToModeList()
+		}
+		var cmd tea.Cmd
+		m.promptInput, cmd = m.promptInput.Update(msg)
+		return m, cmd
+
+	case modeFilter:
+		switch key {
+		case "enter":
+			m.filter = m.filterInput.Value()
+			return m.cancelToModeList()
+		case "esc":
+			m.filter = ""
+			return m.cancelToModeList()
+		}
+		var cmd tea.Cmd
+		m.filterInput, cmd = m.filterInput.Update(msg)
+		return m, cmd
+
+	case modeKill:
+		switch key {
+		case "j", "down":
+			return m.killMove(1)
+		case "k", "up":
+			return m.killMove(-1)
+		case "enter":
+			return m.confirmKill()
+		case "esc", "q":
+			return m.cancelToModeList()
+		}
+		return m, nil
+
+	case modeGC:
+		switch key {
+		case "j", "down":
+			return m.gcMove(1)
+		case "k", "up":
+			return m.gcMove(-1)
+		case "enter":
+			return m.confirmGC()
+		case "esc", "q":
+			return m.cancelToModeList()
+		}
+		return m, nil
+
+	case modeHelp:
+		m.mode = modeList
+		return m, nil
+
+	default:
+		return m.handleKey(key)
+	}
 }
 
 // View implements tea.Model.
@@ -207,22 +357,46 @@ func (m Model) View() tea.View {
 	header := m.theme.header.Render(pad("swarmr · agent sessions", maxInt(m.widthC-2, 10)))
 	if m.err != nil {
 		header += "  " + m.theme.errText.Render(truncate(m.err.Error(), 60))
+	} else if m.note != "" {
+		header += "  " + m.theme.dim.Render(truncate(m.note, 60))
 	}
 
-	listWidth := m.listWidth()
-	detailWidth := m.detailWidth()
 	bodyHeight := maxInt(m.heightC-4, 4)
-	list := m.renderList(listWidth, bodyHeight)
-	detail := m.renderDetail(detailWidth, bodyHeight)
-	body := lipglossJoinVerticalTop(list, detail, listWidth, detailWidth)
+	var body string
+	switch m.mode {
+	case modeKill:
+		body = m.renderKill(bodyHeight)
+	case modeGC:
+		body = m.renderGC(bodyHeight)
+	case modeHelp:
+		body = m.renderHelp(bodyHeight)
+	default:
+		list := m.renderList(m.listWidth(), bodyHeight)
+		detail := m.renderDetail(m.detailWidth(), bodyHeight)
+		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
+	}
 
-	footer := m.footer()
-	content := header + "\n" + body + "\n" + footer
+	content := header + "\n" + body + "\n" + m.footer()
 	return tea.View{Content: content, AltScreen: true, WindowTitle: "swarmr"}
 }
 
-func lipglossJoinVerticalTop(left, right string, lw, rw int) string {
-	return joinHorizontalTop(left, right, lw, rw)
+func (m Model) footer() string {
+	switch m.mode {
+	case modeCreate:
+		return m.theme.dim.Render("name + Enter create · Esc cancel")
+	case modePrompt:
+		return m.theme.dim.Render("text + Enter send · Esc cancel")
+	case modeFilter:
+		return m.theme.dim.Render("filter + Enter apply · Esc clear")
+	case modeKill:
+		return m.theme.dim.Render("j/k choose cleanup · Enter confirm kill · Esc cancel")
+	case modeGC:
+		return m.theme.dim.Render("j/k select item · Enter remove · Esc cancel")
+	case modeHelp:
+		return m.theme.dim.Render("any key closes help")
+	default:
+		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · G gc · / filter · ? help · q quit")
+	}
 }
 
 func (m Model) listWidth() int {
@@ -237,8 +411,4 @@ func (m Model) detailWidth() int {
 		return 0
 	}
 	return m.widthC - m.listWidth() - 1
-}
-
-func (m Model) footer() string {
-	return m.theme.dim.Render("j/k move · enter focus · q quit")
 }

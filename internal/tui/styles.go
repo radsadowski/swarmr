@@ -43,6 +43,9 @@ func newTheme(cfg config.Config) theme {
 	return t
 }
 
+// lipglossPlain is the no-op style for unselected dialog rows.
+var lipglossPlain = lipgloss.NewStyle()
+
 // stateStyle styles a glyph plus state name with the configured color.
 func (t theme) stateStyle(state manifest.State) lipgloss.Style {
 	code := t.cfg.Colors[string(state)]

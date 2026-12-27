@@ -1,0 +1,306 @@
+package tui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"swarmr/internal/config"
+	"swarmr/internal/manifest"
+	"swarmr/internal/session"
+	"swarmr/internal/zellij"
+)
+
+// paneWithCwd builds a pane fixture with a cwd (for the wrong-pane guard).
+func paneWithCwd(id int, tabID int, cwd string) zellij.Pane {
+	p := pane(id, "z", tabID, false)
+	p.PaneCwd = cwd
+	return p
+}
+
+func newActionModel(t *testing.T, store *manifest.Store, drv *fakeDriver) Model {
+	cfg := config.Default()
+	root := findRepoRoot(t)
+	mgr := session.New(store, drv, cfg)
+	return New(store, drv, mgr, cfg, root)
+}
+
+// findRepoRoot walks up to the swarmr repo (tests run in package dirs).
+func findRepoRoot(t *testing.T) string {
+	t.Helper()
+	dir, _ := os.Getwd()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func TestCreateFlow(t *testing.T) {
+	root := initRepoDir(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	t.Setenv("SWARMR_TEST_ROOT", root)
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, root)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+	if mm.mode != modeCreate {
+		t.Fatalf("n must open the create form, mode=%v", mm.mode)
+	}
+	mm.createInput.SetValue("Fix Login!")
+	m3, cmd := mm.submitCreate()
+	mm = m3.(Model)
+	if cmd == nil {
+		t.Fatal("submit must return a command")
+	}
+	msg := cmd()
+	done, ok := msg.(createDoneMsg)
+	if !ok {
+		t.Fatalf("expected createDoneMsg, got %T", msg)
+	}
+	if done.err != nil {
+		t.Fatalf("create failed: %v", done.err)
+	}
+	if done.mf.Slug != "fix-login" {
+		t.Errorf("slug = %q", done.mf.Slug)
+	}
+	if len(drv.newTabCalls) != 1 || drv.newTabCalls[0].Name != "fix-login" {
+		t.Errorf("tab not created: %+v", drv.newTabCalls)
+	}
+	all, _ := store.List()
+	if len(all) != 1 || all[0].Status.State != manifest.StateIdle {
+		t.Errorf("manifest wrong: %+v", all)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "fix-login")); err != nil {
+		t.Errorf("worktree missing: %v", err)
+	}
+}
+
+func TestSendPromptFlow(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	wt := "/wt/fix-login"
+	mf := row("s1", "p", "fix-login", "z", "terminal_7", 3)
+	mf.Worktree.Path = wt
+	mf.Zellij.Session = "z"
+	if err := store.Save(&mf); err != nil {
+		t.Fatal(err)
+	}
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{
+		"z": {paneWithCwd(7, 3, wt)},
+	}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+
+	m2, _ := m.handleKey("s")
+	mm := m2.(Model)
+	if mm.mode != modePrompt {
+		t.Fatalf("s must open the prompt input, mode=%v", mm.mode)
+	}
+	mm.promptInput.SetValue("run the tests please")
+	m3, cmd := mm.submitPrompt()
+	mm = m3.(Model)
+	if cmd == nil {
+		t.Fatal("submit must return a command")
+	}
+	msg := cmd()
+	if am, ok := msg.(actionMsg); ok && am.err != nil {
+		t.Fatalf("send failed: %v", am.err)
+	}
+	if len(drv.writes) != 1 || !strings.Contains(drv.writes[0], "terminal_7") || !strings.Contains(drv.writes[0], "run the tests") {
+		t.Errorf("write not recorded: %+v", drv.writes)
+	}
+	if !contains(drv.keysSent, "Enter") {
+		t.Errorf("Enter not sent: %+v", drv.keysSent)
+	}
+}
+
+func TestSendPromptGuardRefuses(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	mf := row("s1", "p", "fix-login", "z", "terminal_7", 3)
+	mf.Worktree.Path = "/wt/fix-login"
+	store.Save(&mf)
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{
+		// Pane cwd no longer matches the worktree.
+		"z": {paneWithCwd(7, 3, "/somewhere/else")},
+	}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+	m2, _ := m.handleKey("s")
+	mm := m2.(Model)
+	mm.promptInput.SetValue("oops")
+	m3, cmd := mm.submitPrompt()
+	if cmd == nil {
+		t.Fatal("expected command")
+	}
+	msg := cmd()
+	am, ok := msg.(actionMsg)
+	if !ok || am.err == nil {
+		t.Fatalf("guard must refuse: got %T %+v", msg, msg)
+	}
+	if len(drv.writes) != 0 {
+		t.Errorf("nothing must be written: %+v", drv.writes)
+	}
+	_ = m3
+}
+
+func TestKillDialog(t *testing.T) {
+	root := initRepoDir(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, root)
+	// Prepare a session directly through the manager.
+	mgr := session.New(store, drv, cfg)
+	mf, err := mgr.Create(session.CreateOpts{Root: root, Slug: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf.Zellij.PaneID = "terminal_4"
+	store.Save(mf)
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+
+	m2, _ := m.handleKey("x")
+	mm := m2.(Model)
+	if mm.mode != modeKill || len(killChoices) != 3 {
+		t.Fatalf("x must open the 3-choice dialog, mode=%v", mm.mode)
+	}
+	// Choose "keep worktree and branch" (index 1).
+	m3, _ := mm.killMove(1)
+	mm = m3.(Model)
+	m4, cmd := mm.confirmKill()
+	if cmd == nil {
+		t.Fatal("confirm must return a command")
+	}
+	_ = m4
+	// Run the batched commands until no messages remain.
+	msg := cmd()
+	if batch, ok := msg.(interface{ String() string }); ok {
+		_ = batch
+	}
+	// The kill command ran inside the batch; verify the effects directly.
+	saved, err := store.Load(mf.ProjectKey(), mf.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Status.State != manifest.StateDead {
+		t.Errorf("session must be dead, got %s", saved.Status.State)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "s1")); err != nil {
+		t.Error("worktree must survive CleanupKeepWorktree")
+	}
+	if !contains(drv.closedPanes, "terminal_4") {
+		t.Errorf("pane not closed: %+v", drv.closedPanes)
+	}
+}
+
+func TestGcView(t *testing.T) {
+	root := initRepoDir(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, root)
+
+	// Dead manifest: gc candidate.
+	mf := row("s1", "proj", "gone", "z", "terminal_1", 1)
+	mf.Project.Root = root
+	mf.Status.State = manifest.StateDead
+	mf.Status.Reason = "closed"
+	store.Save(&mf)
+
+	// Orphan worktree: exists on disk, referenced by no manifest.
+	mgr := session.New(store, drv, cfg)
+	if _, err := mgr.Create(session.CreateOpts{Root: root, Slug: "orphan"}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := store.List()
+	for _, m2 := range all {
+		if m2.Slug == "orphan" {
+			if err := store.Delete(m2.ProjectKey(), m2.SessionID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	m2, _ := m.handleKey("G")
+	mm := m2.(Model)
+	if mm.mode != modeGC {
+		t.Fatalf("G must open gc, mode=%v items=%d", mm.mode, len(mm.gcItems))
+	}
+	if len(mm.gcItems) < 2 {
+		t.Fatalf("expected dead manifest + orphan worktree, got %+v", mm.gcItems)
+	}
+	kinds := map[gcKind]bool{}
+	for _, it := range mm.gcItems {
+		kinds[it.kind] = true
+	}
+	if !kinds[gcManifestKind] || !kinds[gcWorktreeKind] {
+		t.Errorf("both item kinds expected: %+v", mm.gcItems)
+	}
+
+	// Enter removes the selected item only.
+	before := len(mm.gcItems)
+	m3, cmd := mm.confirmGC()
+	_ = m3
+	if cmd == nil {
+		t.Fatal("confirm must return a command")
+	}
+	if msg := cmd(); msg != nil {
+		if am, ok := msg.(actionMsg); ok && am.err != nil {
+			t.Fatalf("gc remove failed: %v", am.err)
+		}
+	}
+	after, _ := collectGC(m.deps)
+	if len(after) != before-1 {
+		t.Errorf("gc must remove exactly the selected item: %d -> %d", before, len(after))
+	}
+	if containsGCManifest(after, "gone") {
+		t.Error("selected dead manifest must be removed")
+	}
+	if !containsGCWorktree(after, "orphan") {
+		t.Errorf("the unselected item must remain: %+v", after)
+	}
+}
+
+func containsGCManifest(items []gcItem, slug string) bool {
+	for _, it := range items {
+		if it.kind == gcManifestKind && strings.Contains(it.label, slug) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsGCWorktree(items []gcItem, slug string) bool {
+	for _, it := range items {
+		if it.kind == gcWorktreeKind && strings.Contains(it.label, slug) {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}

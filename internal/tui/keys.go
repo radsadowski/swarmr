@@ -6,8 +6,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// handleKey applies a key press. It is separate from Update so tests can
-// drive navigation without constructing tea.KeyPressMsg values.
+// handleKey applies a key press in list mode. It is separate from
+// Update so tests can drive it without constructing tea.KeyPressMsg.
 func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "j", "down":
@@ -19,7 +19,7 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 	case "g", "home":
 		m.selectAt(0)
 		return m, nil
-	case "G", "end":
+	case "end":
 		m.selectAt(len(m.visible()) - 1)
 		return m, nil
 	case "enter":
@@ -28,6 +28,22 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, focusCmd(m.deps, row)
+	case "n":
+		return m.startCreate()
+	case "s":
+		return m.startPrompt()
+	case "x":
+		return m.startKill()
+	case "G":
+		return m.startGC()
+	case "/":
+		m.mode = modeFilter
+		m.filterInput.SetValue(m.filter)
+		cmd := m.filterInput.Focus()
+		return m, cmd
+	case "?":
+		m.mode = modeHelp
+		return m, nil
 	case "q", "esc":
 		return m, tea.Quit
 	}

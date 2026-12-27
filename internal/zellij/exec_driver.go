@@ -10,6 +10,24 @@ import (
 	"strings"
 )
 
+// CwdBelongs reports whether cwd equals root or lies inside it (after
+// cleaning and symlink resolution on the root). A pane whose shell cd'ed
+// into a subdirectory of the worktree still belongs to the session.
+func CwdBelongs(cwd, root string) bool {
+	if root == "" {
+		return false
+	}
+	root = filepath.Clean(root)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	cwd = filepath.Clean(cwd)
+	if cwd == root {
+		return true
+	}
+	return strings.HasPrefix(cwd, root+string(filepath.Separator))
+}
+
 // ExecDriver drives zellij through its CLI. The zero value is not usable;
 // use NewExecDriver or NewExecDriverAt.
 type ExecDriver struct {
@@ -156,22 +174,6 @@ func (d *ExecDriver) WriteChars(session, paneID, text string) error {
 	return err
 }
 
-// cwdBelongs reports whether cwd equals root or lies inside it. A pane
-// whose shell cd'ed into a subdirectory of the worktree still belongs to
-// the session.
-func cwdBelongs(cwd, root string) bool {
-	if root == "" {
-		return false
-	}
-	cwd = filepath.Clean(cwd)
-	root = filepath.Clean(root)
-	if cwd == root {
-		return true
-	}
-	return strings.HasPrefix(cwd, root+string(filepath.Separator))
-}
-
-// WriteCharsChecked implements the wrong-pane guard.
 func (d *ExecDriver) WriteCharsChecked(session, paneID, expectCwd, text string) error {
 	panes, err := d.ListPanes(session)
 	if err != nil {
@@ -191,7 +193,7 @@ func (d *ExecDriver) WriteCharsChecked(session, paneID, expectCwd, text string) 
 	if target == nil {
 		return fmt.Errorf("%w: %s", ErrPaneGone, paneID)
 	}
-	if !cwdBelongs(target.PaneCwd, expectCwd) {
+	if !CwdBelongs(target.PaneCwd, expectCwd) {
 		return fmt.Errorf("%w: pane %s has cwd %q, expected inside %q", ErrWrongPane, paneID, target.PaneCwd, expectCwd)
 	}
 	return d.WriteChars(session, paneID, text)

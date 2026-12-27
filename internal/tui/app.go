@@ -18,6 +18,17 @@ type strErr string
 
 func (e strErr) Error() string { return string(e) }
 
+// waitForActivity coalesces fsnotify events and a 1s ticker into
+// activityMsg. The ticker guarantees liveness checks even when no hook
+// writes anything (dead panes, closed sessions).
+func waitForActivity(d deps) tea.Cmd {
+	ch := activityChan(d)
+	return func() tea.Msg {
+		<-ch
+		return activityMsg{}
+	}
+}
+
 // activityChan returns the shared activity channel for the deps,
 // starting the watcher goroutine once. The channel carries fsnotify
 // events and a 1-second ticker; both trigger a reconcile.
@@ -103,8 +114,8 @@ func dirOf(path string) string {
 }
 
 // Run starts the dashboard. It blocks until the user quits.
-func Run(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config) error {
-	m := New(store, driver, mgr, cfg)
+func Run(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config, projectRoot string) error {
+	m := New(store, driver, mgr, cfg, projectRoot)
 	p := tea.NewProgram(m)
 	_, err := p.Run()
 	return err

@@ -86,11 +86,16 @@ func (s *Store) sessionsDir(projectKey string) string {
 	return filepath.Join(s.root, "projects", projectKey, "sessions")
 }
 
-// Save writes the manifest atomically and stamps UpdatedAt.
+// Save writes the manifest atomically and stamps UpdatedAt. It also
+// records the project root in a marker file, so gc can find a project's
+// worktrees even when its last manifest is gone.
 func (s *Store) Save(m *Manifest) error {
 	m.UpdatedAt = time.Now().UTC()
 	dir := s.sessionsDir(m.ProjectKey())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := s.recordRoot(m.ProjectKey(), m.Project.Root); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(m, "", "  ")
@@ -113,6 +118,45 @@ func (s *Store) Save(m *Manifest) error {
 		return err
 	}
 	return os.Rename(tmpName, s.sessionPath(m.ProjectKey(), m.SessionID))
+}
+
+// recordRoot stores the project root in projects/<key>/root. A missing
+// or unchanged root is a no-op.
+func (s *Store) recordRoot(projectKey, root string) error {
+	if root == "" {
+		return nil
+	}
+	path := filepath.Join(s.root, "projects", projectKey, "root")
+	if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) == root {
+		return nil
+	}
+	return os.WriteFile(path, []byte(root+"\n"), 0o644)
+}
+
+// ProjectRoots returns the roots recorded by Save, one per project.
+func (s *Store) ProjectRoots() ([]string, error) {
+	projectsDir := filepath.Join(s.root, "projects")
+	entries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var roots []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(projectsDir, e.Name(), "root"))
+		if err != nil {
+			continue
+		}
+		if root := strings.TrimSpace(string(data)); root != "" {
+			roots = append(roots, root)
+		}
+	}
+	return roots, nil
 }
 
 // Load reads one manifest. It returns an error wrapped with os.IsNotExist

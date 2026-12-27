@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -11,24 +13,80 @@ import (
 	"swarmr/internal/zellij"
 )
 
-// fakeDriver serves canned pane lists per session.
+// initGitRepo runs git in a temp dir, returning the repo path.
+func initGitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	gitRun("init", "-b", "main")
+	os.WriteFile(dir+"/a.txt", []byte("hello\n"), 0o644)
+	gitRun("add", ".")
+	gitRun("commit", "-m", "init")
+	return dir
+}
+
+// fakeDriver serves canned pane lists per session and records calls.
 type fakeDriver struct {
-	panes  map[string][]zellij.Pane
-	errFor map[string]error
-	focused []string // record of GoToTab calls "session/tabid"
+	panels      map[string][]zellij.Pane
+	panes       map[string][]zellij.Pane
+	errFor      map[string]error
+	focused     []string // GoToTab calls: "session/tabid"
+	newTabCalls []zellij.NewTabOpts
+	nextTabID   int
+	writes      []string // WriteCharsChecked: "paneID:text"
+	keysSent    []string
+	closedPanes []string // ClosePane: paneID
+	closedTabs  []int
 }
 
 func (f *fakeDriver) ListSessions() ([]zellij.Session, error) { return nil, nil }
 func (f *fakeDriver) ListTabs(string) ([]zellij.Tab, error)   { return nil, nil }
-func (f *fakeDriver) NewTab(zellij.NewTabOpts) (int, error)   { return 0, nil }
 func (f *fakeDriver) NewFloatingPane(string, []string) (string, error) {
 	return "", nil
 }
-func (f *fakeDriver) WriteChars(string, string, string) error          { return nil }
-func (f *fakeDriver) WriteCharsChecked(_, _, _ string, _ string) error { return nil }
-func (f *fakeDriver) SendKeys(string, string, ...string) error         { return nil }
-func (f *fakeDriver) ClosePane(string, string) error                   { return nil }
-func (f *fakeDriver) CloseTabByID(string, int) error                   { return nil }
+func (f *fakeDriver) WriteChars(string, string, string) error { return nil }
+func (f *fakeDriver) WriteCharsChecked(sessionName, paneID, expectCwd, text string) error {
+	panes, err := f.ListPanes(sessionName)
+	if err != nil {
+		return err
+	}
+	num, err := zellij.ParsePaneID(paneID)
+	if err != nil {
+		return err
+	}
+	for _, p := range panes {
+		if p.ID == num && !p.IsPlugin {
+			if !zellij.CwdBelongs(p.PaneCwd, expectCwd) {
+				return zellij.ErrWrongPane
+			}
+			f.writes = append(f.writes, paneID+":"+text)
+			return nil
+		}
+	}
+	return zellij.ErrPaneGone
+}
+func (f *fakeDriver) SendKeys(_, _ string, keys ...string) error {
+	f.keysSent = append(f.keysSent, keys...)
+	return nil
+}
+func (f *fakeDriver) ClosePane(_, paneID string) error {
+	f.closedPanes = append(f.closedPanes, paneID)
+	return nil
+}
+func (f *fakeDriver) CloseTabByID(_ string, tabID int) error {
+	f.closedTabs = append(f.closedTabs, tabID)
+	return nil
+}
 func (f *fakeDriver) GoToTab(s string, tabID int) error {
 	f.focused = append(f.focused, s+"/"+itoa(tabID))
 	return nil
@@ -37,7 +95,21 @@ func (f *fakeDriver) ListPanes(session string) ([]zellij.Pane, error) {
 	if err := f.errFor[session]; err != nil {
 		return nil, err
 	}
-	return f.panes[session], nil
+	if f.panes != nil {
+		return f.panes[session], nil
+	}
+	return f.panels[session], nil
+}
+func (f *fakeDriver) NewTab(o zellij.NewTabOpts) (int, error) {
+	f.newTabCalls = append(f.newTabCalls, o)
+	f.nextTabID++
+	return f.nextTabID, nil
+}
+
+// initRepoDir creates a temp git repo with one commit on main.
+func initRepoDir(t *testing.T) string {
+	t.Helper()
+	return initGitRepo(t)
 }
 
 func itoa(i int) string {
@@ -149,7 +221,7 @@ func TestGrouping(t *testing.T) {
 	}
 	rows, _ := Reconcile(store, drv)
 	cfg := config.Default()
-	m := New(store, drv, session.New(store, drv, cfg), cfg)
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
 	m.rows = rows
 	out := m.renderList(80, 24)
 
@@ -176,7 +248,7 @@ func TestNavKeys(t *testing.T) {
 	}
 	rows, _ := Reconcile(store, drv)
 	cfg := config.Default()
-	m := New(store, drv, session.New(store, drv, cfg), cfg)
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
 	m.rows = rows
 	m.selectAt(0)
 
@@ -213,10 +285,10 @@ func TestNavKeys(t *testing.T) {
 	if rowOf(mm) != "s3" {
 		t.Errorf("k must move up: %s", mm.selected)
 	}
-	m6m, _ := mm.handleKey("G")
+	m6m, _ := mm.handleKey("end")
 	mm = m6m.(Model)
 	if rowOf(mm) != "s2" {
-		t.Errorf("G must jump to last: %s", mm.selected)
+		t.Errorf("end must jump to last: %s", mm.selected)
 	}
 	m7m, _ := mm.handleKey("g")
 	mm = m7m.(Model)

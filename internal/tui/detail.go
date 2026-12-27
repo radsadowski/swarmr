@@ -22,7 +22,11 @@ func (m Model) renderDetail(width, height int) string {
 	if mf.Status.Reason != "" {
 		state += " " + m.theme.dim.Render("· "+mf.Status.Reason)
 	}
-	b.WriteString(state + "\n\n")
+	b.WriteString(state + "\n")
+	if mf.Description != "" {
+		b.WriteString(m.theme.dim.Render(truncate(mf.Description, maxInt(width-6, 10))) + "\n")
+	}
+	b.WriteString("\n")
 
 	field := func(label, value string) {
 		b.WriteString(m.theme.dim.Render(pad(label+":", 10)) + truncate(value, maxInt(width-13, 8)) + "\n")

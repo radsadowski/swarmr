@@ -112,11 +112,11 @@ func newSessionListCmd() *cobra.Command {
 				return err
 			}
 			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "SLUG\tSTATE\tPROJECT\tBRANCH\tAGE")
+			fmt.Fprintln(w, "SLUG\tSTATE\tPROJECT\tBRANCH\tDESC\tAGE")
 			for _, mf := range all {
 				age := time.Since(mf.UpdatedAt).Round(time.Second)
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
-					mf.Slug, mf.Status.State, mf.Project.Name, mf.Worktree.Branch, age)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+					mf.Slug, mf.Status.State, mf.Project.Name, mf.Worktree.Branch, mf.Description, age)
 			}
 			return w.Flush()
 		},
@@ -127,6 +127,8 @@ var (
 	sessionSlug    string
 	sessionProject string
 	sessionAgent   string
+	sessionBase    string
+	sessionDesc    string
 	cleanupChoice  string
 )
 
@@ -148,7 +150,13 @@ func newSessionNewCmd() *cobra.Command {
 				return err
 			}
 			mgr := session.New(store, zellij.NewExecDriver(), cfg)
-			mf, err := mgr.Create(session.CreateOpts{Root: root, Slug: sessionSlug, AgentKind: sessionAgent})
+			mf, err := mgr.Create(session.CreateOpts{
+				Root:        root,
+				Slug:        sessionSlug,
+				AgentKind:   sessionAgent,
+				Base:        sessionBase,
+				Description: sessionDesc,
+			})
 			if err != nil {
 				return err
 			}
@@ -162,6 +170,8 @@ func newSessionNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&sessionSlug, "slug", "", "session name (slugified)")
 	cmd.Flags().StringVar(&sessionProject, "project", "", "project root (default: current repository)")
 	cmd.Flags().StringVar(&sessionAgent, "agent", "kimchi", "agent kind")
+	cmd.Flags().StringVar(&sessionBase, "base", "", "base branch (default: the repository default)")
+	cmd.Flags().StringVar(&sessionDesc, "desc", "", "session description")
 	_ = cmd.MarkFlagRequired("slug")
 	return cmd
 }

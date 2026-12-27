@@ -154,3 +154,17 @@ func TestOpenRejectsNonRepo(t *testing.T) {
 		t.Error("Open must reject a non-repository")
 	}
 }
+
+func TestBranches(t *testing.T) {
+	r := initRepo(t)
+	gitRun(t, r.Dir(), "branch", "feature", "main")
+	gitRun(t, r.Dir(), "branch", "bugfix", "main")
+	branches, err := r.Branches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"bugfix", "feature", "main"}
+	if strings.Join(branches, ",") != strings.Join(want, ",") {
+		t.Errorf("Branches = %v, want %v", branches, want)
+	}
+}

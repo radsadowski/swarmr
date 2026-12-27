@@ -55,14 +55,6 @@ func findBySessionID(d deps, id string) (*manifest.Manifest, error) {
 	return nil, errStr("no manifest for session " + id)
 }
 
-func reportNote(note string) tea.Cmd {
-	return func() tea.Msg { return actionMsg{note: note} }
-}
-
-func reportErr(err error) tea.Cmd {
-	return func() tea.Msg { return actionMsg{err: err} }
-}
-
 func newInput(placeholder string) textinput.Model {
 	ti := textinput.New()
 	ti.Placeholder = placeholder
@@ -83,6 +75,14 @@ type Model struct {
 	promptInput textinput.Model
 	filterInput textinput.Model
 
+	// create-form state: four fields (name, desc, project, base).
+	createDescInput textinput.Model
+	createField     int
+	createProjects  []string
+	createProjIndex int
+	createBranches  []string
+	createBranchIdx int
+
 	killIndex  int
 	killTarget string
 	gcItems    []gc.Item
@@ -100,11 +100,12 @@ type Model struct {
 // sessions are created in (empty: derive from the working directory).
 func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg config.Config, projectRoot string) Model {
 	return Model{
-		deps:        deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot},
-		theme:       newTheme(cfg),
-		createInput: newInput("session name, e.g. fix-login"),
-		promptInput: newInput("prompt to send to the agent, Enter to send"),
-		filterInput: newInput("filter by slug or project"),
+		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot},
+		theme:           newTheme(cfg),
+		createInput:     newInput("session name, e.g. fix-login"),
+		createDescInput: newInput("what is this session for?"),
+		promptInput:     newInput("prompt to send to the agent, Enter to send"),
+		filterInput:     newInput("filter by slug or project"),
 	}
 }
 
@@ -290,9 +291,7 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "esc":
 			return m.cancelToModeList()
 		}
-		var cmd tea.Cmd
-		m.createInput, cmd = m.createInput.Update(msg)
-		return m, cmd
+		return m.createFormKey(msg, key)
 
 	case modePrompt:
 		switch key {
@@ -396,12 +395,14 @@ func (m Model) View() tea.View {
 	v := tea.View{Content: content, AltScreen: true, WindowTitle: "swarmr"}
 	// The text inputs draw their cursor through the new cursor API; it
 	// only renders when the View carries it.
-	switch m.mode {
-	case modeCreate:
+	switch {
+	case m.mode == modeCreate && m.createField == fieldName:
 		v.Cursor = m.createInput.Cursor()
-	case modePrompt:
+	case m.mode == modeCreate && m.createField == fieldDesc:
+		v.Cursor = m.createDescInput.Cursor()
+	case m.mode == modePrompt:
 		v.Cursor = m.promptInput.Cursor()
-	case modeFilter:
+	case m.mode == modeFilter:
 		v.Cursor = m.filterInput.Cursor()
 	}
 	return v

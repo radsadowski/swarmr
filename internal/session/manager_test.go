@@ -308,3 +308,41 @@ func containsInt(list []int, want int) bool {
 	}
 	return false
 }
+
+func TestCreateWithBaseAndDescription(t *testing.T) {
+	root := initRepo(t)
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := execGit(root, args)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+	gitRun("branch", "feature", "main")
+
+	mf, err := mgr.Create(CreateOpts{Root: root, Slug: "s1", Base: "feature", Description: "fix the login flow"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if mf.Worktree.Base != "feature" {
+		t.Errorf("Base = %q, want feature", mf.Worktree.Base)
+	}
+	if mf.Description != "fix the login flow" {
+		t.Errorf("Description = %q", mf.Description)
+	}
+	// The worktree HEAD must sit on the feature branch base.
+	out, err := execGit(mf.Worktree.Path, []string{"rev-parse", "--abbrev-ref", "HEAD"}).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "swarmr/s1" {
+		t.Errorf("worktree branch = %s", out)
+	}
+
+	// Unknown base must fail without creating anything.
+	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s2", Base: "nope"}); err == nil {
+		t.Error("unknown base must fail")
+	}
+}

@@ -54,15 +54,17 @@ type Status struct {
 // Manifest is the on-disk record of one agent session. It is the single
 // source of truth shared by hooks, the dashboard, and gc.
 type Manifest struct {
-	SessionID string    `json:"session_id"`
-	Slug      string    `json:"slug"`
-	Project   Project   `json:"project"`
-	Worktree  Worktree  `json:"worktree"`
-	Agent     Agent     `json:"agent"`
-	Zellij    Zellij    `json:"zellij"`
-	Status    Status    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	SessionID string `json:"session_id"`
+	Slug      string `json:"slug"`
+	// Description is the user-given purpose of the session. Free text.
+	Description string    `json:"description,omitempty"`
+	Project     Project   `json:"project"`
+	Worktree    Worktree  `json:"worktree"`
+	Agent       Agent     `json:"agent"`
+	Zellij      Zellij    `json:"zellij"`
+	Status      Status    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // ProjectKey returns the manifest directory key for the project.

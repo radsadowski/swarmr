@@ -93,6 +93,21 @@ func (r *Repo) BranchExists(name string) (bool, error) {
 	return false, nil
 }
 
+// Branches returns the local branch names, sorted.
+func (r *Repo) Branches() ([]string, error) {
+	out, err := r.git("for-each-ref", "refs/heads", "--format=%(refname:short)", "--sort=refname")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		if name := strings.TrimSpace(line); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
 // WorktreeAdd creates a worktree at path on a new branch cut from base.
 func (r *Repo) WorktreeAdd(path, branch, base string) error {
 	_, err := r.git("worktree", "add", "-b", branch, path, base)

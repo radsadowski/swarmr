@@ -102,6 +102,11 @@ type CreateOpts struct {
 	Slug string
 	// AgentKind is the agent to launch. Day 1: "kimchi".
 	AgentKind string
+	// Base is the branch to cut the session branch from. Empty means
+	// the repository's default branch.
+	Base string
+	// Description is the user-given purpose, stored on the manifest.
+	Description string
 }
 
 // Create prepares a session: worktree, branch, zellij tab, manifest.
@@ -144,16 +149,28 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	// Worktree: reuse when it exists, create when missing.
 	wtPath := m.worktreePath(root, slug)
 	branch := m.branchName(slug)
+	// Resolve the base once: an explicit choice first, then the default.
+	base := o.Base
+	if base != "" {
+		exists, berr := repo.BranchExists(base)
+		if berr != nil {
+			return nil, berr
+		}
+		if !exists {
+			return nil, fmt.Errorf("base branch %q not found in %s", base, root)
+		}
+	} else {
+		base, err = repo.DefaultBranch()
+		if err != nil {
+			return nil, err
+		}
+	}
 	if _, err := os.Stat(wtPath); err != nil {
 		if branchExists, berr := repo.BranchExists(branch); berr == nil && branchExists {
 			if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
 				return nil, fmt.Errorf("reuse branch %s: %w", branch, err)
 			}
 		} else {
-			base, err := repo.DefaultBranch()
-			if err != nil {
-				return nil, err
-			}
 			if err := repo.WorktreeAdd(wtPath, branch, base); err != nil {
 				return nil, fmt.Errorf("create worktree: %w", err)
 			}
@@ -174,10 +191,10 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 		mf = &manifest.Manifest{SessionID: id}
 		mf.CreatedAt = time.Now().UTC()
 	}
-	base, _ := repo.DefaultBranch()
 	mf.Slug = slug
 	mf.Project = manifest.Project{Name: filepath.Base(root), Root: root}
 	mf.Worktree = manifest.Worktree{Path: wtPath, Branch: branch, Base: base}
+	mf.Description = o.Description
 	// Keep the stored KimchiSessionID: it is what makes resume possible.
 	mf.Agent.Kind = o.AgentKind
 	mf.Status = manifest.Status{State: manifest.StateIdle, Reason: "created", Since: time.Now().UTC()}

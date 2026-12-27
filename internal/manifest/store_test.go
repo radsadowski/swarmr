@@ -203,7 +203,7 @@ func TestNewID(t *testing.T) {
 	if len(a) != 32 || a == b {
 		t.Errorf("NewID quality: %q vs %q", a, b)
 	}
-	if json.Valid([]byte(`"` + a + `"`)) != true {
+	if json.Valid([]byte(`"`+a+`"`)) != true {
 		t.Error("id must be a plain JSON string")
 	}
 }

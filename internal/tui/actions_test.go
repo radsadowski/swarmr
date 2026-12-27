@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -335,4 +336,89 @@ func contains(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestCreateFormProjectBaseDesc(t *testing.T) {
+	repoA := initRepoDir(t)
+	exec.Command("git", "-C", repoA, "branch", "feature", "main").Run()
+	repoB := initRepoDir(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoB)
+
+	// Record repoA as a known project (root marker file).
+	marker := &manifest.Manifest{SessionID: "seed", Slug: "seed", Project: manifest.Project{Root: repoA, Name: "a"}}
+	if err := store.Save(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+	if len(mm.createProjects) != 2 {
+		t.Fatalf("project choices = %v, want both repos", mm.createProjects)
+	}
+	if mm.createProjects[0] != repoB {
+		t.Errorf("dashboard project must be first: %v", mm.createProjects)
+	}
+
+	// Move to the project field (name -> desc -> project) and cycle to repoA.
+	m3, _ := mm.createFieldMove(1)
+	mm = m3.(Model)
+	if mm.createField != fieldDesc {
+		t.Fatalf("field = %d, want desc", mm.createField)
+	}
+	m3b, _ := mm.createFieldMove(1)
+	mm = m3b.(Model)
+	if mm.createField != fieldProject {
+		t.Fatalf("field = %d, want project", mm.createField)
+	}
+	m4, _ := mm.createProjectCycle(1)
+	mm = m4.(Model)
+	if mm.createProjects[mm.createProjIndex] != repoA {
+		t.Errorf("cycling must reach repoA")
+	}
+	// Branches reloaded for repoA: default first, then feature.
+	if len(mm.createBranches) != 2 || mm.createBranches[0] != "main" || mm.createBranches[1] != "feature" {
+		t.Errorf("branches = %v", mm.createBranches)
+	}
+
+	// Base field: cycle to feature.
+	m5, _ := mm.createFieldMove(1)
+	mm = m5.(Model)
+	m6, _ := mm.createBranchCycle(1)
+	mm = m6.(Model)
+	if mm.createBranches[mm.createBranchIdx] != "feature" {
+		t.Errorf("base choice = %s", mm.createBranchLabel())
+	}
+
+	// Back to name, fill name + desc, submit.
+	m7, _ := mm.createFieldMove(1) // wraps to name
+	mm = m7.(Model)
+	mm.createInput.SetValue("Fix It")
+	mm.createDescInput.SetValue("desc from form")
+	m8, cmd := mm.submitCreate()
+	mm = m8.(Model)
+	if cmd == nil {
+		t.Fatal("submit must return a command")
+	}
+	msg := cmd()
+	done, ok := msg.(createDoneMsg)
+	if !ok {
+		t.Fatalf("expected createDoneMsg, got %T", msg)
+	}
+	if done.err != nil {
+		t.Fatalf("create failed: %v", done.err)
+	}
+	if done.mf.Project.Root != repoA {
+		t.Errorf("created in %s, want repoA", done.mf.Project.Root)
+	}
+	if done.mf.Worktree.Base != "feature" {
+		t.Errorf("base = %q, want feature", done.mf.Worktree.Base)
+	}
+	if done.mf.Description != "desc from form" {
+		t.Errorf("description = %q", done.mf.Description)
+	}
 }

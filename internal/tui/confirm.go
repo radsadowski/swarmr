@@ -15,6 +15,7 @@ var killChoices = []struct {
 	{"remove worktree, keep branch", session.CleanupRemoveWorktree},
 	{"keep worktree and branch", session.CleanupKeepWorktree},
 	{"remove worktree, delete branch", session.CleanupKeepDeleteBranch},
+	{"remove worktree, delete branch + origin", session.CleanupDeleteRemoteBranch},
 }
 
 // startKill opens the kill dialog for the selected session.

@@ -133,6 +133,34 @@ func TestDeleteBranchRefusesUnmerged(t *testing.T) {
 	}
 }
 
+func TestDeleteRemoteBranch(t *testing.T) {
+	// A repo without an origin remote must error, not silently pass.
+	r0 := initRepo(t)
+	if err := r0.DeleteRemoteBranch("origin", "feature"); err == nil {
+		t.Error("repo without origin must error")
+	}
+
+	r := initRepo(t)
+	origin := t.TempDir()
+	gitRun(t, origin, "init", "--bare", "-b", "main")
+	gitRun(t, r.Dir(), "remote", "add", "origin", origin)
+	gitRun(t, r.Dir(), "push", "-q", "origin", "main:feature")
+
+	if exists, err := r.RemoteBranchExists("origin", "feature"); err != nil || !exists {
+		t.Fatalf("feature must exist on origin: exists=%v err=%v", exists, err)
+	}
+	if err := r.DeleteRemoteBranch("origin", "feature"); err != nil {
+		t.Fatalf("DeleteRemoteBranch: %v", err)
+	}
+	if exists, _ := r.RemoteBranchExists("origin", "feature"); exists {
+		t.Error("feature must be gone from origin")
+	}
+	// A branch that was never pushed is a no-op.
+	if err := r.DeleteRemoteBranch("origin", "never-pushed"); err != nil {
+		t.Errorf("missing remote branch must be a no-op: %v", err)
+	}
+}
+
 func TestEnsureGitignoreEntry(t *testing.T) {
 	r := initRepo(t)
 	changed, err := r.EnsureGitignoreEntry(".worktrees/")

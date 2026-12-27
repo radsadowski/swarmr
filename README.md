@@ -196,4 +196,14 @@ The mark shows a hexagonal hub with six agent dots around it: one coordinator an
 
 The mark uses two colours from the state palette in `internal/config/config.go`: ANSI 39 for the agent dots and ANSI 208 for the hub. The dashboard header draws the mark with the same colours, so the header follows a custom `colors` config.
 
+The dashboard header draws the mark with plain ASCII characters, one hub and six agent dots:
+
+```text
+*   *
+ * # *
+*   *
+```
+
+Plain ASCII renders the same in every terminal. A Unicode hexagon is missing from some fonts, and a wide glyph breaks the alignment of the rows below the header.
+
 The wordmark uses [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk), under the SIL Open Font License 1.1. The licence text is in `assets/OFL-Space-Grotesk.txt`.

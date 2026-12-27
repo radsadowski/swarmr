@@ -562,15 +562,17 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // View implements tea.Model.
 func (m Model) View() tea.View {
-	header := m.theme.brandMark() + "  " +
-		m.theme.header.Render(pad("swarmr · agent sessions", maxInt(m.widthC-2, 10)))
+	var note string
 	if m.err != nil {
-		header += "  " + m.theme.errText.Render(truncate(m.err.Error(), 60))
+		note = m.theme.errText.Render(truncate(m.err.Error(), 60))
 	} else if m.note != "" {
-		header += "  " + m.theme.dim.Render(truncate(m.note, 60))
+		note = m.theme.dim.Render(truncate(m.note, 60))
 	}
+	header := m.theme.brandHeader(brandTitle, note, m.widthC)
 
-	bodyHeight := maxInt(m.heightC-4, 4)
+	// The header block is markHeight rows high, the footer takes one, and
+	// the filter bar can take one more.
+	bodyHeight := maxInt(m.heightC-markHeight-2, 4)
 	var body string
 	extraLine := ""
 	switch m.mode {

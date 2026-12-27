@@ -50,6 +50,13 @@ func (m Model) renderDetail(width, height int) string {
 		field("event at", mf.Status.LastEventAt.Format(time.Kitchen))
 	}
 
+	meta := b.String()
+	b.Reset()
+	b.WriteString(meta)
+	b.WriteString("\n")
+	b.WriteString(m.theme.header.Render("output") + "\n")
+	b.WriteString(m.previewBlock(row, width, previewLines(strings.Count(meta, "\n"), height)))
+
 	return m.theme.detailBox("session · "+mf.Slug, b.String(), width, height)
 }
 

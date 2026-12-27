@@ -43,7 +43,9 @@ func (m Model) renderRow(row Row, selected bool, width int) string {
 		pad(string(mf.Status.State), 8),
 		t.dim.Render(age),
 	)
-	line = truncate(line, width)
+	// k9s-style: the row always spans the full pane width, so the
+	// highlight bar covers the whole line, edge to edge.
+	line = pad(truncate(line, width), width)
 	if selected {
 		return t.selected.Render(line)
 	}

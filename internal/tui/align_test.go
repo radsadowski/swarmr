@@ -85,3 +85,37 @@ func TestBodyAlignment(t *testing.T) {
 		t.Errorf("expected >=5 uniform box lines of %d cells, got %d", lw+dw, uniform)
 	}
 }
+
+func TestSelectedRowFullWidthBar(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{"z": {pane(1, "z", 1, false), pane(2, "z", 2, false)}}}
+	a := row("s1", "alpha", "short", "z", "terminal_1", 1)
+	b := row("s2", "alpha", "two", "z", "terminal_2", 2)
+	for _, mf := range []*manifest.Manifest{&a, &b} {
+		store.Save(mf)
+	}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selectAt(0)
+
+	width := 40
+	list := m.renderList(width, 20)
+	for i, line := range strings.Split(list, "\n") {
+		if line == "" {
+			continue // group separator
+		}
+		if w := lipgloss.Width(line); w != width {
+			t.Errorf("list line %d is %d cells, want full %d: %q", i, w, width, line)
+		}
+	}
+	// The selected row must be the k9s bar: bold light text on the
+	// accent background, covering the full width.
+	selected := m.renderRow(m.rows[0], true, width)
+	if lipgloss.Width(selected) != width {
+		t.Errorf("selected bar width = %d, want %d", lipgloss.Width(selected), width)
+	}
+	if !strings.Contains(selected, "48;5;61") {
+		t.Errorf("selected bar missing the accent background: %q", selected)
+	}
+}

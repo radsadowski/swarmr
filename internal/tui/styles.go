@@ -36,7 +36,7 @@ type theme struct {
 func newTheme(cfg config.Config) theme {
 	t := theme{cfg: cfg}
 	t.header = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15"))
-	t.selected = lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("236"))
+	t.selected = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")).Background(lipgloss.Color("61"))
 	t.dim = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 	t.project = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
 	t.border = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(lipgloss.Color("238"))

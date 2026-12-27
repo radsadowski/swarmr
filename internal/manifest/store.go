@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"swarmr/internal/gitutil"
 )
 
 // Store persists manifests under <root>/projects/<project-key>/sessions/.
@@ -131,6 +133,67 @@ func (s *Store) recordRoot(projectKey, root string) error {
 		return nil
 	}
 	return os.WriteFile(path, []byte(root+"\n"), 0o644)
+}
+
+// AddProject registers a repository as a known project so it appears
+// in the create-form picker before any session exists. The path must
+// be a git repository; the given path form is stored verbatim (only
+// made absolute), so the picker shows what the user typed. Returns
+// the project key.
+func (s *Store) AddProject(root string) (string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if _, err := gitutil.Open(abs); err != nil {
+		return "", fmt.Errorf("%s is not a git repository", abs)
+	}
+	key := ProjectKey(abs)
+	if err := os.MkdirAll(filepath.Join(s.root, "projects", key), 0o755); err != nil {
+		return "", err
+	}
+	if err := s.recordRoot(key, abs); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+// RemoveProject drops the project marker so the picker stops offering
+// it. The path matches through symlinks, so /tmp/x and /private/tmp/x
+// remove the same marker. Existing manifests keep the project visible
+// where it matters (session list, gc sweep).
+func (s *Store) RemoveProject(root string) error {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	roots, err := s.ProjectRoots()
+	if err != nil {
+		return err
+	}
+	var target string
+	for _, r := range roots {
+		if r == abs || samePathResolved(r, abs) {
+			target = r
+			break
+		}
+	}
+	if target == "" {
+		return nil
+	}
+	return os.Remove(filepath.Join(s.root, "projects", ProjectKey(target), "root"))
+}
+
+// samePathResolved compares two paths after symlink resolution.
+func samePathResolved(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return a == b
 }
 
 // ProjectRoots returns the roots recorded by Save, one per project.

@@ -78,15 +78,15 @@ type Manifest struct {
 	SessionID string `json:"session_id"`
 	Slug      string `json:"slug"`
 	// Description is the user-given purpose of the session. Free text.
-	Description string    `json:"description,omitempty"`
-	Project     Project   `json:"project"`
-	Worktree    Worktree  `json:"worktree"`
-	Agent       Agent     `json:"agent"`
-	Zellij      Zellij    `json:"zellij"`
-	Status      Status    `json:"status"`
+	Description string       `json:"description,omitempty"`
+	Project     Project      `json:"project"`
+	Worktree    Worktree     `json:"worktree"`
+	Agent       Agent        `json:"agent"`
+	Zellij      Zellij       `json:"zellij"`
+	Status      Status       `json:"status"`
 	Events      []EventEntry `json:"events,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 
 // ProjectKey returns the manifest directory key for the project.

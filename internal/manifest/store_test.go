@@ -5,12 +5,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+// initGitRepo creates a temp git repository with one commit.
+func initGitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o644)
+	git("add", ".")
+	git("commit", "-m", "init")
+	return dir
+}
 
 func testManifest(t *testing.T, id string) *Manifest {
 	t.Helper()
@@ -205,5 +228,54 @@ func TestNewID(t *testing.T) {
 	}
 	if json.Valid([]byte(`"`+a+`"`)) != true {
 		t.Error("id must be a plain JSON string")
+	}
+}
+
+func TestAddAndRemoveProject(t *testing.T) {
+	repo := initGitRepo(t)
+	other := initGitRepo(t)
+	s := NewStoreAt(t.TempDir())
+
+	if _, err := s.AddProject(repo); err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	roots, _ := s.ProjectRoots()
+	if len(roots) != 1 || roots[0] != repo {
+		t.Errorf("roots = %v, want [%s]", roots, repo)
+	}
+
+	// A non-repository must be rejected.
+	if _, err := s.AddProject(filepath.Join(t.TempDir(), "not-a-repo")); err == nil {
+		t.Error("AddProject must reject non-repositories")
+	}
+
+	// Registering twice stays idempotent (one marker).
+	if _, err := s.AddProject(repo); err != nil {
+		t.Fatal(err)
+	}
+	roots, _ = s.ProjectRoots()
+	if len(roots) != 1 {
+		t.Errorf("duplicate add must not create a second marker: %v", roots)
+	}
+
+	// A second repo is listed alongside the first.
+	if _, err := s.AddProject(other); err != nil {
+		t.Fatal(err)
+	}
+	roots, _ = s.ProjectRoots()
+	if len(roots) != 2 {
+		t.Errorf("roots = %v, want both", roots)
+	}
+
+	// Remove drops only the chosen marker; idempotent.
+	if err := s.RemoveProject(repo); err != nil {
+		t.Fatalf("RemoveProject: %v", err)
+	}
+	if err := s.RemoveProject(repo); err != nil {
+		t.Errorf("remove must be idempotent: %v", err)
+	}
+	roots, _ = s.ProjectRoots()
+	if len(roots) != 1 || roots[0] != other {
+		t.Errorf("after remove, roots = %v, want [%s]", roots, other)
 	}
 }

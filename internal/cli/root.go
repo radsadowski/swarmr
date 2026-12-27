@@ -31,6 +31,7 @@ func NewRootCmd() *cobra.Command {
 		newGcCmd(),
 		newInitCmd(),
 		newDoctorCmd(),
+		newProjectCmd(),
 	)
 	return root
 }

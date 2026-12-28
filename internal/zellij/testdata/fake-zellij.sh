@@ -24,6 +24,7 @@ case " $* " in
   *" dump-screen "*)   cat "$TESTDATA_DIR/screen.txt"; exit 0 ;;
   *" new-tab "*)       echo 42; exit 0 ;;
   *" new-pane "*)      echo terminal_9; exit 0 ;;
+  *" go-to-tab-by-id 999 "*) echo "Tab not found" >&2; exit 1 ;;
 esac
 
 # Actions with no output (write-chars, send-keys, close-pane, go-to-tab).

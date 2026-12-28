@@ -206,17 +206,23 @@ func (d *ExecDriver) SendKeys(session, paneID string, keys ...string) error {
 	return err
 }
 
-// GoToTab focuses the tab with the stable tab id. zellij 0.45 has no
-// focus-tab action, so the driver resolves the id to its live position
-// via list-tabs and runs `go-to-tab <position>`.
+// GoToTab focuses the tab with the stable tab id. It runs
+// `go-to-tab-by-id` directly: the alternative `go-to-tab` takes a
+// 1-based tab index while list-tabs reports 0-based positions, and
+// passing the position shifted focus one tab to the left (a tab at
+// position 0 was unreachable). When the id is rejected, list-tabs
+// distinguishes a gone tab (ErrTabGone) from another failure.
 func (d *ExecDriver) GoToTab(session string, tabID int) error {
-	tabs, err := d.ListTabs(session)
-	if err != nil {
+	_, err := d.run(actionArgs(session, "go-to-tab-by-id", strconv.Itoa(tabID))...)
+	if err == nil {
+		return nil
+	}
+	tabs, listErr := d.ListTabs(session)
+	if listErr != nil {
 		return err
 	}
 	for _, t := range tabs {
 		if t.TabID == tabID {
-			_, err := d.run(actionArgs(session, "go-to-tab", strconv.Itoa(t.Position))...)
 			return err
 		}
 	}

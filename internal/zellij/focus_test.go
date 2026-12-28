@@ -76,7 +76,7 @@ func TestFocusResolvesLiveTabID(t *testing.T) {
 			"z1": {agentPane(7, "z1", 7, focusWorktree)},
 		},
 	}
-	if err := FocusWorktree(d, focusWorktree, "z1", 3); err != nil {
+	if err := FocusWorktree(d, focusWorktree, "z1", "7", 3); err != nil {
 		t.Fatalf("FocusWorktree: %v", err)
 	}
 	if len(d.gotoCalls) != 1 || d.gotoCalls[0] != "z1/7" {
@@ -95,7 +95,7 @@ func TestFocusScansOtherSessionsWhenStoredSessionIsGone(t *testing.T) {
 			"live": {agentPane(4, "live", 2, focusWorktree)},
 		},
 	}
-	if err := FocusWorktree(d, focusWorktree, "gone-session", 9); err != nil {
+	if err := FocusWorktree(d, focusWorktree, "gone-session", "9", 9); err != nil {
 		t.Fatalf("FocusWorktree: %v", err)
 	}
 	if len(d.gotoCalls) != 1 || d.gotoCalls[0] != "live/2" {
@@ -119,7 +119,7 @@ func TestFocusWithoutStoredSessionScansActiveOnes(t *testing.T) {
 			"c": {agentPane(2, "c", 5, focusWorktree)},
 		},
 	}
-	if err := FocusWorktree(d, focusWorktree, "", 0); err != nil {
+	if err := FocusWorktree(d, focusWorktree, "", "", 0); err != nil {
 		t.Fatalf("FocusWorktree: %v", err)
 	}
 	if len(d.gotoCalls) != 1 || d.gotoCalls[0] != "c/5" {
@@ -138,7 +138,7 @@ func TestFocusPrefersStoredTabAmongMatches(t *testing.T) {
 			},
 		},
 	}
-	if err := FocusWorktree(d, focusWorktree, "z1", 5); err != nil {
+	if err := FocusWorktree(d, focusWorktree, "z1", "8", 5); err != nil {
 		t.Fatalf("FocusWorktree: %v", err)
 	}
 	if len(d.gotoCalls) != 1 || d.gotoCalls[0] != "z1/5" {
@@ -146,20 +146,76 @@ func TestFocusPrefersStoredTabAmongMatches(t *testing.T) {
 	}
 }
 
-func TestFocusFallsBackToStoredIdentityWhenCwdMismatches(t *testing.T) {
-	// The pane cd'ed away, so nothing matches by cwd; the stored id still
-	// resolves and keeps the old behavior.
+func TestFocusFallsBackToStoredPaneWhenCwdMismatches(t *testing.T) {
+	// The stored pane cd'ed away, so nothing matches by cwd; the pane id
+	// still finds it, and its live tab is focused.
 	d := &fakeFocusDriver{
 		sessions: []Session{{Name: "z1"}},
 		panes: map[string][]Pane{
 			"z1": {agentPane(7, "z1", 5, "/elsewhere")},
 		},
 	}
-	if err := FocusWorktree(d, focusWorktree, "z1", 5); err != nil {
+	if err := FocusWorktree(d, focusWorktree, "z1", "7", 5); err != nil {
 		t.Fatalf("FocusWorktree: %v", err)
 	}
 	if len(d.gotoCalls) != 1 || d.gotoCalls[0] != "z1/5" {
 		t.Errorf("goto calls = %v, want [z1/5]", d.gotoCalls)
+	}
+}
+
+func TestFocusFollowsStoredPaneToItsNewTab(t *testing.T) {
+	// The stored pane moved to another tab and its cwd points elsewhere;
+	// its live tab (7), not the stored one (5), must be focused.
+	d := &fakeFocusDriver{
+		sessions: []Session{{Name: "z1"}},
+		panes: map[string][]Pane{
+			"z1": {agentPane(7, "z1", 7, "/elsewhere")},
+		},
+	}
+	if err := FocusWorktree(d, focusWorktree, "z1", "7", 5); err != nil {
+		t.Fatalf("FocusWorktree: %v", err)
+	}
+	if len(d.gotoCalls) != 1 || d.gotoCalls[0] != "z1/7" {
+		t.Errorf("goto calls = %v, want [z1/7]", d.gotoCalls)
+	}
+}
+
+func TestFocusRefusesTabIDReusedByAnotherWorktree(t *testing.T) {
+	// Regression: Enter on project-logo landed on roadmap. The stored
+	// tab id (5) was freed and reassigned to another worktree's tab, and
+	// the stored pane (90) is gone. Focus must refuse, not navigate.
+	d := &fakeFocusDriver{
+		sessions: []Session{{Name: "z1"}},
+		panes: map[string][]Pane{
+			"z1": {agentPane(4, "z1", 5, "/proj/.worktrees/roadmap")},
+		},
+	}
+	err := FocusWorktree(d, focusWorktree, "z1", "90", 5)
+	if err == nil || !strings.Contains(err.Error(), focusWorktree) {
+		t.Errorf("want error naming the worktree, got %v", err)
+	}
+	if len(d.gotoCalls) != 0 {
+		t.Errorf("a reused tab id must not be focused: %v", d.gotoCalls)
+	}
+}
+
+func TestFocusRefusesExitedStoredPane(t *testing.T) {
+	// The stored pane exists but exited; an exited pane is nothing to
+	// look at, so focus must refuse.
+	dead := agentPane(90, "z1", 5, "/elsewhere")
+	dead.Exited = true
+	d := &fakeFocusDriver{
+		sessions: []Session{{Name: "z1"}},
+		panes: map[string][]Pane{
+			"z1": {dead},
+		},
+	}
+	err := FocusWorktree(d, focusWorktree, "z1", "90", 5)
+	if err == nil {
+		t.Error("an exited stored pane must error")
+	}
+	if len(d.gotoCalls) != 0 {
+		t.Errorf("no tab may be focused: %v", d.gotoCalls)
 	}
 }
 
@@ -170,7 +226,7 @@ func TestFocusErrorsWhenNothingFound(t *testing.T) {
 			"z1": {agentPane(7, "z1", 5, "/elsewhere")},
 		},
 	}
-	err := FocusWorktree(d, focusWorktree, "", 0)
+	err := FocusWorktree(d, focusWorktree, "", "", 0)
 	if err == nil || !strings.Contains(err.Error(), focusWorktree) {
 		t.Errorf("want error naming the worktree, got %v", err)
 	}
@@ -181,7 +237,7 @@ func TestFocusErrorsWhenNothingFound(t *testing.T) {
 
 func TestFocusNoIdentityAtAll(t *testing.T) {
 	d := &fakeFocusDriver{}
-	err := FocusWorktree(d, "", "", 0)
+	err := FocusWorktree(d, "", "", "", 0)
 	if err == nil || !strings.Contains(err.Error(), "no zellij tab yet") {
 		t.Errorf("want no-tab error, got %v", err)
 	}

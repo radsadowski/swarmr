@@ -57,13 +57,13 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 }
 
 // focusCmd focuses the selected session's zellij tab. The stored tab id
-// can go stale (zellij reissues ids when a session is resurrected), so
-// the tab is re-resolved live from the pane's worktree cwd; the stored
-// identity only backs the fallback.
+// can go stale (zellij reissues and reuses ids), so the tab is
+// re-resolved live: by the pane worktree cwd first, then by the stored
+// pane id; a tab id is never focused blind.
 func focusCmd(d deps, row Row) tea.Cmd {
 	mf := row.Manifest
 	return func() tea.Msg {
-		if err := zellij.FocusWorktree(d.driver, mf.Worktree.Path, mf.Zellij.Session, mf.Zellij.TabID); err != nil {
+		if err := zellij.FocusWorktree(d.driver, mf.Worktree.Path, mf.Zellij.Session, mf.Zellij.PaneID, mf.Zellij.TabID); err != nil {
 			return errMsg{err: err}
 		}
 		return nil

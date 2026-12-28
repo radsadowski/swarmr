@@ -155,8 +155,8 @@ func TestGoToTab(t *testing.T) {
 		t.Fatalf("GoToTab(5): %v", err)
 	}
 	args := readRecord(t, rec)
-	// Tab id 5 sits at position 2 in the fixture.
-	if !contains(args, "go-to-tab") || !contains(args, "2") {
+	// Focus targets the stable id directly; no position resolution.
+	if !contains(args, "go-to-tab-by-id") || !contains(args, "5") {
 		t.Errorf("go-to-tab args wrong: %v", args)
 	}
 	if err := d.GoToTab("", 999); !errors.Is(err, ErrTabGone) {

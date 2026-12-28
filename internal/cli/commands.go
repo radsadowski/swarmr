@@ -57,6 +57,23 @@ func newInitCmd() *cobra.Command {
 			} else {
 				fmt.Printf("Hooks already installed in %s\n", path)
 			}
+			binPath, err := hooks.CommandPath()
+			if err != nil {
+				return err
+			}
+			zellijConfig, err := zellij.KeybindConfigPath()
+			if err != nil {
+				return err
+			}
+			keybindChanged, err := zellij.MergeKeybindConfig(zellijConfig, binPath)
+			if err != nil {
+				return err
+			}
+			if keybindChanged {
+				fmt.Printf("Registered the Alt m dashboard keybind in %s\n", zellijConfig)
+			} else {
+				fmt.Printf("Zellij keybind Alt m already registered in %s\n", zellijConfig)
+			}
 			fmt.Println()
 			fmt.Println("One manual step: enable Kimchi's Claude hook adapter, then restart Kimchi:")
 			fmt.Println()

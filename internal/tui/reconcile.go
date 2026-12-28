@@ -23,6 +23,14 @@ func Reconcile(store *manifest.Store, driver zellij.Driver) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	reservations, err := store.ListReviewReservations()
+	if err != nil {
+		return nil, err
+	}
+	reservationsByChild := make(map[string]manifest.ReviewReservation, len(reservations))
+	for _, reservation := range reservations {
+		reservationsByChild[reservation.ReviewSessionID] = reservation
+	}
 
 	// One list-panes call per distinct zellij session.
 	panesBySession := map[string][]zellij.Pane{}
@@ -44,10 +52,19 @@ func Reconcile(store *manifest.Store, driver zellij.Driver) ([]Row, error) {
 
 	rows := make([]Row, 0, len(mfs))
 	for _, mf := range mfs {
+		reservation, reserved := reservationsByChild[mf.SessionID]
+		pendingLaunch := reserved && mf.Zellij.TabID == 0 && mf.Zellij.PaneID == "" && time.Since(reservation.CreatedAt) < manifest.ReviewReservationPendingTTL
 		live := paneAlive(&mf, panesBySession[mf.Zellij.Session])
-		if status.ReconcileLiveness(&mf, live, time.Now()) {
+		if !pendingLaunch && status.ReconcileLiveness(&mf, live, time.Now()) {
 			if err := store.Save(&mf); err != nil {
 				return rows, err
+			}
+		}
+		if mf.Status.State == manifest.StateDead && !pendingLaunch {
+			if reservation, ok := reservationsByChild[mf.SessionID]; ok {
+				if err := store.DeleteReviewReservation(reservation); err != nil {
+					return rows, err
+				}
 			}
 		}
 		rows = append(rows, Row{Manifest: mf, Live: live})

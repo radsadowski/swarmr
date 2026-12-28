@@ -17,6 +17,7 @@ func (m Model) renderHelp(height int) string {
 		{"enter", "focus the selected session's zellij tab"},
 		{"n", "create a session (worktree + branch + tab + kimchi)"},
 		{"space", "in the create form: open the fzf-style project/base picker"},
+		{"r", "review a session with Ponytail in a linked child"},
 		{"s", "send a prompt to the selected agent's pane"},
 		{"x", "stop the selected session, choose cleanup"},
 		{"o", "open the selected session's pull request in the browser"},

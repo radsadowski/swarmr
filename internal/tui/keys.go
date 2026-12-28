@@ -32,6 +32,8 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 		return m, focusCmd(m.deps, row)
 	case "n":
 		return m.startCreate()
+	case "r":
+		return m.startReviewChooser()
 	case "s":
 		return m.startPrompt()
 	case "x":

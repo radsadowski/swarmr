@@ -105,6 +105,9 @@ type Model struct {
 	gcItems    []gc.Item
 	gcIndex    int
 
+	reviewRows  []Row
+	reviewIndex int
+
 	inspectTarget string
 	inspectScreen string
 	inspectOffset int
@@ -449,6 +452,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.note = "created " + msg.mf.Slug
 		return m, refreshCmd(m.deps)
 
+	case reviewDoneMsg:
+		if msg.mf != nil {
+			m.selected = msg.mf.SessionID
+		}
+		if msg.err != nil {
+			m.err = msg.err
+			m.note = ""
+		} else {
+			m.err = nil
+			m.note = "review started " + msg.mf.Slug
+		}
+		return m, refreshCmd(m.deps)
+
 	case inspectMsg:
 		if msg.err != nil {
 			m.err = msg.err
@@ -534,6 +550,9 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case modeReview:
+		return m.reviewKey(key)
+
 	case modeInspect:
 		switch key {
 		case "j", "down":
@@ -580,6 +599,8 @@ func (m Model) View() tea.View {
 		body = m.renderKill(bodyHeight)
 	case modeGC:
 		body = m.renderGC(bodyHeight)
+	case modeReview:
+		body = m.renderReview(bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
 	case modeNotice:
@@ -642,6 +663,8 @@ func (m Model) footer() string {
 		return m.theme.dim.Render("j/k choose cleanup · Enter confirm kill · Esc cancel")
 	case modeGC:
 		return m.theme.dim.Render("j/k select item · Enter remove · Esc cancel")
+	case modeReview:
+		return m.theme.dim.Render("j/k choose source · Enter start review · Esc cancel")
 	case modeHelp:
 		return m.theme.dim.Render("any key closes help")
 	case modeNotice:
@@ -649,7 +672,7 @@ func (m Model) footer() string {
 	case modeInspect:
 		return m.theme.dim.Render("j/k scroll · esc back · updates every second")
 	default:
-		return m.theme.dim.Render("j/k move · enter focus · n new · s prompt · x kill · o open pr · G gc · / filter · ? help · q quit")
+		return m.theme.dim.Render("j/k move · enter focus · n new · r review · s prompt · x kill · o open pr · G gc · / filter · ? help · q quit")
 	}
 }
 

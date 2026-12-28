@@ -4,6 +4,7 @@ package gc
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -37,14 +38,15 @@ type Item struct {
 // samePath reports whether two paths are the same directory after
 // cleaning and symlink resolution (macOS /var vs /private/var).
 func samePath(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if ra, err := filepath.EvalSymlinks(a); err == nil {
-		a = ra
+	return resolvedPath(a) == resolvedPath(b)
+}
+
+func resolvedPath(path string) string {
+	path = filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
 	}
-	if rb, err := filepath.EvalSymlinks(b); err == nil {
-		b = rb
-	}
-	return a == b
+	return path
 }
 
 // Collect lists stale and closed manifests plus worktrees that no
@@ -87,7 +89,7 @@ func Collect(store *manifest.Store, mgr *session.Manager, cfg config.Config) ([]
 	for root := range roots {
 		referenced := map[string]bool{}
 		for _, mf := range byRoot[root] {
-			referenced[mf.Worktree.Path] = true
+			referenced[resolvedPath(mf.Worktree.Path)] = true
 		}
 		repo, err := gitutil.Open(root)
 		if err != nil {
@@ -98,7 +100,7 @@ func Collect(store *manifest.Store, mgr *session.Manager, cfg config.Config) ([]
 			continue
 		}
 		for _, wt := range wts {
-			if wt.Bare || samePath(wt.Path, root) || referenced[wt.Path] {
+			if wt.Bare || samePath(wt.Path, root) || referenced[resolvedPath(wt.Path)] {
 				continue
 			}
 			// Only manage worktrees inside the swarmr worktrees dir.
@@ -121,7 +123,66 @@ func Collect(store *manifest.Store, mgr *session.Manager, cfg config.Config) ([]
 func Remove(store *manifest.Store, it Item) error {
 	switch it.Kind {
 	case ManifestKind:
-		return store.Delete(it.ProjectKey, it.SessionID)
+		all, err := store.List()
+		if err != nil {
+			return fmt.Errorf("check sessions before manifest removal: %w", err)
+		}
+		var target *manifest.Manifest
+		for i := range all {
+			if all[i].ProjectKey() == it.ProjectKey && all[i].SessionID == it.SessionID {
+				target = &all[i]
+				break
+			}
+		}
+		var childReservation *manifest.ReviewReservation
+		if target != nil {
+			reservation, err := store.ReviewReservationByReviewID(target.SessionID)
+			switch {
+			case err == nil:
+				childReservation = &reservation
+			case !os.IsNotExist(err):
+				return fmt.Errorf("check review reservation before removal: %w", err)
+			}
+			if (target.ReviewOfSessionID != "" || childReservation != nil) && target.Status.State != manifest.StateDead {
+				return fmt.Errorf("review %q is still open", target.Slug)
+			}
+		}
+		if target != nil && target.ReviewOfSessionID == "" && childReservation == nil {
+			sourceReservation, err := store.ReviewReservation(target.ProjectKey(), target.SessionID)
+			if err == nil {
+				active, activeErr := store.ReviewReservationActive(sourceReservation, time.Now())
+				if activeErr != nil {
+					return activeErr
+				}
+				if active {
+					return fmt.Errorf("close review %q before removing source session %q", sourceReservation.ReviewSlug, target.Slug)
+				}
+				if err := store.DeleteReviewReservation(sourceReservation); err != nil {
+					return err
+				}
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+			for i := range all {
+				if all[i].ReviewOfSessionID == target.SessionID && all[i].Status.State != manifest.StateDead {
+					return fmt.Errorf("close review %q before removing source session %q", all[i].Slug, target.Slug)
+				}
+			}
+			// A legacy manifest writer may have removed the review link. Shared
+			// live worktrees still cannot be owned by one manifest alone.
+			for i := range all {
+				if all[i].SessionID != target.SessionID && all[i].Status.State != manifest.StateDead && samePath(all[i].Worktree.Path, target.Worktree.Path) {
+					return fmt.Errorf("close session %q before removing source session %q", all[i].Slug, target.Slug)
+				}
+			}
+		}
+		if err := store.Delete(it.ProjectKey, it.SessionID); err != nil {
+			return err
+		}
+		if childReservation != nil {
+			return store.DeleteReviewReservation(*childReservation)
+		}
+		return nil
 	case WorktreeKind:
 		repo, err := gitutil.Open(it.Root)
 		if err != nil {

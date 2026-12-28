@@ -35,7 +35,10 @@ func (m Model) renderDetail(width, height int) string {
 	}
 	field("project", mf.Project.Name)
 	field("branch", mf.Worktree.Branch)
-	field("base", mf.Worktree.Base)
+	// Attach-mode sessions record no base: the branch pre-existed.
+	if mf.Worktree.Base != "" {
+		field("base", mf.Worktree.Base)
+	}
 	// The remote PR link shows once one is known for the session
 	// branch: discovered through gh or seeded from the manifest cache.
 	if link := m.prLinks[mf.SessionID].url; link != "" {

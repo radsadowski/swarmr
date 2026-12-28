@@ -418,23 +418,24 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	// through the key layer, wrapping at both ends.
 	mA, _ := mm.createFormKey(tea.KeyPressMsg{}, "tab")
 	mm = mA.(Model)
-	if mm.createField != fieldBase {
-		t.Fatalf("tab after project select must reach base, field=%d", mm.createField)
+	if mm.createField != fieldMode {
+		t.Fatalf("tab after project select must reach mode, field=%d", mm.createField)
 	}
 	mB, _ := mm.createFormKey(tea.KeyPressMsg{}, "down")
 	mm = mB.(Model)
+	if mm.createField != fieldBase {
+		t.Fatalf("down on mode must reach base, field=%d", mm.createField)
+	}
+	mC, _ := mm.createFormKey(tea.KeyPressMsg{}, "down")
+	mm = mC.(Model)
 	if mm.createField != fieldName {
 		t.Fatalf("down on base must wrap to name, field=%d", mm.createField)
 	}
-	mC, _ := mm.createFormKey(tea.KeyPressMsg{}, "up")
-	mm = mC.(Model)
+	mD, _ := mm.createFormKey(tea.KeyPressMsg{}, "up")
+	mm = mD.(Model)
 	if mm.createField != fieldBase {
 		t.Fatalf("up on name must wrap to base, field=%d", mm.createField)
 	}
-	mD, _ := mm.createFieldMove(-1) // back to project for the steps below
-	mm = mD.(Model)
-	mE, _ := mm.createFieldMove(1) // and forward to base
-	mm = mE.(Model)
 	// Branches reloaded for repoA: default first, then feature.
 	if len(mm.createBranches) != 2 || mm.createBranches[0] != "main" || mm.createBranches[1] != "feature" {
 		t.Errorf("branches = %v", mm.createBranches)
@@ -474,7 +475,7 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 
 	// Back to name, fill name + desc, submit.
-	m12, _ := mm.createFieldMove(-3) // wraps back to name
+	m12, _ := mm.createFieldMove(-4) // wraps back to name
 	mm = m12.(Model)
 	mm.createInput.SetValue("Fix It")
 	mm.createDescInput.SetValue("desc from form")
@@ -498,6 +499,91 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 	if done.mf.Description != "desc from form" {
 		t.Errorf("description = %q", done.mf.Description)
+	}
+}
+
+func TestCreateFormAttachExistingBranch(t *testing.T) {
+	repoA := initRepoDir(t)
+	exec.Command("git", "-C", repoA, "branch", "feature", "main").Run()
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoA)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+
+	// Three moves land on the mode field; space toggles attach mode.
+	for i := 0; i < 3; i++ {
+		m3, _ := mm.createFieldMove(1)
+		mm = m3.(Model)
+	}
+	if mm.createField != fieldMode {
+		t.Fatalf("field = %d, want fieldMode", mm.createField)
+	}
+	m4, _ := mm.createFormKey(tea.KeyPressMsg{}, "space")
+	mm = m4.(Model)
+	if !mm.createExisting {
+		t.Fatal("space on the mode field must enable attach mode")
+	}
+
+	// The last row now picks the branch to attach; choose feature.
+	m5, _ := mm.createFieldMove(1)
+	mm = m5.(Model)
+	if mm.createField != fieldBase {
+		t.Fatalf("field = %d, want fieldBase", mm.createField)
+	}
+	m6, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
+	mm = m6.(Model)
+	if !mm.pickOpen || len(mm.pickFiltered) != 2 {
+		t.Fatalf("picker must list all branches: open=%v n=%d", mm.pickOpen, len(mm.pickFiltered))
+	}
+	for _, r := range "fe" {
+		m6, _ = mm.pickerKey(tea.KeyPressMsg{}, string(r))
+		mm = m6.(Model)
+	}
+	if len(mm.pickFiltered) != 1 || mm.pickChoices[mm.pickFiltered[0]] != "feature" {
+		t.Fatalf("attach picker wrong: open=%v filtered=%v", mm.pickOpen, mm.pickFiltered)
+	}
+	m7, _ := mm.pickerSelect()
+	mm = m7.(Model)
+	if mm.createBranches[mm.createBranchIdx] != "feature" {
+		t.Fatalf("branch choice = %s, want feature", mm.createBranchLabel())
+	}
+
+	// Back to name, fill it, submit in attach mode.
+	m8, _ := mm.createFieldMove(-4)
+	mm = m8.(Model)
+	if mm.createField != fieldName {
+		t.Fatalf("field = %d, want fieldName", mm.createField)
+	}
+	mm.createInput.SetValue("Fix It")
+	m9, cmd := mm.submitCreate()
+	mm = m9.(Model)
+	if cmd == nil {
+		t.Fatal("submit must return a command")
+	}
+	done, ok := cmd().(createDoneMsg)
+	if !ok {
+		t.Fatalf("expected createDoneMsg")
+	}
+	if done.err != nil {
+		t.Fatalf("create failed: %v", done.err)
+	}
+	if done.mf.Worktree.Branch != "feature" {
+		t.Errorf("branch = %q, want feature", done.mf.Worktree.Branch)
+	}
+	if done.mf.Worktree.Base != "" {
+		t.Errorf("base = %q, want empty for an attached branch", done.mf.Worktree.Base)
+	}
+	out, err := exec.Command("git", "-C", done.mf.Worktree.Path, "rev-parse", "--abbrev-ref", "HEAD").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "feature" {
+		t.Errorf("worktree branch = %s, want feature", out)
 	}
 }
 

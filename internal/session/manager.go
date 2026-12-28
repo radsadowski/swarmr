@@ -109,6 +109,9 @@ type CreateOpts struct {
 	// Base is the branch to cut the session branch from. Empty means
 	// the repository's default branch.
 	Base string
+	// ExistingBranch, when set, attaches the session to this branch that
+	// already exists. swarmr cuts no new branch and ignores Base.
+	ExistingBranch string
 	// Description is the user-given purpose, stored on the manifest.
 	Description string
 }
@@ -153,24 +156,42 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	// Worktree: reuse when it exists, create when missing.
 	wtPath := m.worktreePath(root, slug)
 	branch := m.branchName(slug)
-	// Resolve the base once: an explicit choice first, then the default.
-	base := o.Base
-	if base != "" {
-		exists, berr := repo.BranchExists(base)
+	base := ""
+	if o.ExistingBranch != "" {
+		// Attach mode: the session checks out a branch that already
+		// exists. No new branch is cut and no base is recorded.
+		branch = o.ExistingBranch
+		exists, berr := repo.BranchExists(branch)
 		if berr != nil {
 			return nil, berr
 		}
 		if !exists {
-			return nil, fmt.Errorf("base branch %q not found in %s", base, root)
+			return nil, fmt.Errorf("branch %q not found in %s", branch, root)
 		}
 	} else {
-		base, err = repo.DefaultBranch()
-		if err != nil {
-			return nil, err
+		// Resolve the base once: an explicit choice first, then the default.
+		base = o.Base
+		if base != "" {
+			exists, berr := repo.BranchExists(base)
+			if berr != nil {
+				return nil, berr
+			}
+			if !exists {
+				return nil, fmt.Errorf("base branch %q not found in %s", base, root)
+			}
+		} else {
+			base, err = repo.DefaultBranch()
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if _, err := os.Stat(wtPath); err != nil {
-		if branchExists, berr := repo.BranchExists(branch); berr == nil && branchExists {
+		if o.ExistingBranch != "" {
+			if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
+				return nil, fmt.Errorf("attach branch %s: %w", branch, err)
+			}
+		} else if branchExists, berr := repo.BranchExists(branch); berr == nil && branchExists {
 			if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
 				return nil, fmt.Errorf("reuse branch %s: %w", branch, err)
 			}
@@ -178,6 +199,19 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 			if err := repo.WorktreeAdd(wtPath, branch, base); err != nil {
 				return nil, fmt.Errorf("create worktree: %w", err)
 			}
+		}
+	} else if o.ExistingBranch != "" {
+		// The worktree exists; attach requires it to sit on the branch.
+		wtRepo, rerr := gitutil.Open(wtPath)
+		if rerr != nil {
+			return nil, fmt.Errorf("attach: %s is not a git worktree: %w", wtPath, rerr)
+		}
+		cur, cerr := wtRepo.CurrentBranch()
+		if cerr != nil {
+			return nil, cerr
+		}
+		if cur != branch {
+			return nil, fmt.Errorf("worktree %s is on branch %s, want %s", wtPath, cur, branch)
 		}
 	}
 	if _, err := repo.EnsureGitignoreEntry(m.cfg.WorktreesDir + "/"); err != nil {

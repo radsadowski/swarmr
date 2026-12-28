@@ -82,13 +82,16 @@ type Model struct {
 	promptInput textinput.Model
 	filterInput textinput.Model
 
-	// create-form state: four fields (name, desc, project, base).
+	// create-form state: five fields (name, desc, project, mode, base).
 	createDescInput textinput.Model
 	createField     int
 	createProjects  []string
 	createProjIndex int
 	createBranches  []string
 	createBranchIdx int
+	// createExisting is the branch mode: false cuts a new branch from
+	// the base choice, true attaches to an existing branch.
+	createExisting bool
 
 	pickOpen     bool
 	pickKind     int
@@ -630,7 +633,7 @@ func (m Model) footer() string {
 		if m.pickOpen {
 			return m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel")
 		}
-		return m.theme.dim.Render("name/desc text · ↑↓ field · space picks project/base · Enter create · Esc cancel")
+		return m.theme.dim.Render("name/desc text · ↑↓ field · space picks project/branch · ←→ mode · Enter create · Esc cancel")
 	case modePrompt:
 		return m.theme.dim.Render("text + Enter send · Esc cancel")
 	case modeFilter:

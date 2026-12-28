@@ -380,3 +380,46 @@ func TestCreateWithBaseAndDescription(t *testing.T) {
 		t.Error("unknown base must fail")
 	}
 }
+
+func TestCreateAttachExistingBranch(t *testing.T) {
+	root := initRepo(t)
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := execGit(root, args)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+	gitRun("branch", "feature", "main")
+
+	mf, err := mgr.Create(CreateOpts{Root: root, Slug: "s1", ExistingBranch: "feature"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if mf.Worktree.Branch != "feature" {
+		t.Errorf("Branch = %q, want feature", mf.Worktree.Branch)
+	}
+	if mf.Worktree.Base != "" {
+		t.Errorf("Base = %q, want empty for an attached branch", mf.Worktree.Base)
+	}
+	// The worktree must check out the attached branch.
+	out, err := execGit(mf.Worktree.Path, []string{"rev-parse", "--abbrev-ref", "HEAD"}).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "feature" {
+		t.Errorf("worktree branch = %s, want feature", out)
+	}
+
+	// Unknown branch must fail.
+	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s2", ExistingBranch: "nope"}); err == nil {
+		t.Error("unknown branch must fail")
+	}
+	// The branch the main checkout uses must fail: git refuses to check
+	// it out in a second work tree.
+	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s3", ExistingBranch: "main"}); err == nil {
+		t.Error("attach to the main checkout's branch must fail")
+	}
+}

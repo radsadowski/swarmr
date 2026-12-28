@@ -29,6 +29,7 @@ const (
 	fieldName = iota
 	fieldDesc
 	fieldProject
+	fieldMode
 	fieldBase
 )
 
@@ -72,6 +73,7 @@ func (m Model) startCreate() (tea.Model, tea.Cmd) {
 	m.createField = fieldName
 	m.createInput.SetValue("")
 	m.createDescInput.SetValue("")
+	m.createExisting = false
 
 	// Project choices: the dashboard's project first, then every
 	// project swarmr knows about.
@@ -177,6 +179,12 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 			return m.openPicker(fieldProject, "")
 		}
 		return m, nil
+	case fieldMode:
+		// Space and the arrows toggle the branch mode; nothing to type.
+		if key == " " || key == "space" || key == "left" || key == "right" {
+			m.createExisting = !m.createExisting
+		}
+		return m, nil
 	case fieldBase:
 		if key == " " || key == "space" {
 			return m.openPicker(fieldBase, "")
@@ -197,7 +205,8 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 }
 
 // submitCreate validates the name and starts creation. The command
-// resolves to a createDoneMsg, whose Update handler refreshes.
+// resolves to a createDoneMsg, whose Update handler refreshes. Existing
+// mode attaches to the picked branch; new mode cuts a branch from it.
 func (m Model) submitCreate() (tea.Model, tea.Cmd) {
 	name := m.createInput.Value()
 	if session.Slug(name) == "" {
@@ -211,14 +220,22 @@ func (m Model) submitCreate() (tea.Model, tea.Cmd) {
 	if m.createBranchIdx < len(m.createBranches) {
 		base = m.createBranches[m.createBranchIdx]
 	}
-	m.mode = modeList
-	return m, createCmd(m.deps, session.CreateOpts{
+	opts := session.CreateOpts{
 		Root:        root,
 		Slug:        name,
 		AgentKind:   "kimchi",
-		Base:        base,
 		Description: m.createDescInput.Value(),
-	})
+	}
+	if m.createExisting {
+		if base == "" {
+			return m, reportNote("no branch to attach")
+		}
+		opts.ExistingBranch = base
+	} else {
+		opts.Base = base
+	}
+	m.mode = modeList
+	return m, createCmd(m.deps, opts)
 }
 
 // createProjectLabel renders the chosen project for the form.
@@ -229,12 +246,24 @@ func (m Model) createProjectLabel() string {
 	return m.createProjects[m.createProjIndex]
 }
 
-// createBranchLabel renders the chosen base for the form.
+// createBranchLabel renders the chosen branch for the form. The same
+// list serves both modes: the base to cut from, or the branch to attach.
 func (m Model) createBranchLabel() string {
-	if m.createBranchIdx >= len(m.createBranches) {
-		return "default branch"
+	if m.createBranchIdx < len(m.createBranches) {
+		return m.createBranches[m.createBranchIdx]
 	}
-	return m.createBranches[m.createBranchIdx]
+	if m.createExisting {
+		return "choose a branch"
+	}
+	return "default branch"
+}
+
+// createModeLabel renders the branch mode for the form.
+func (m Model) createModeLabel() string {
+	if m.createExisting {
+		return "existing"
+	}
+	return "new branch"
 }
 
 func (m Model) cancelToModeList() (tea.Model, tea.Cmd) {
@@ -246,13 +275,18 @@ func (m Model) cancelToModeList() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// createFormRows renders the four form rows with the active marker.
+// createFormRows renders the five form rows with the active marker.
 func (m Model) createFormRows(width int) []string {
+	baseLabel := "base:    "
+	if m.createExisting {
+		baseLabel = "branch:  "
+	}
 	return []string{
 		m.formRow(fieldName, "name:    ", m.createInput.View(), width),
 		m.formRow(fieldDesc, "desc:    ", m.createDescInput.View(), width),
 		m.formRow(fieldProject, "project: ", "‹ "+truncate(m.createProjectLabel(), maxInt(width-20, 10))+" ›", width),
-		m.formRow(fieldBase, "base:    ", "‹ "+m.createBranchLabel()+" ›", width),
+		m.formRow(fieldMode, "mode:    ", "‹ "+m.createModeLabel()+" ›", width),
+		m.formRow(fieldBase, baseLabel, "‹ "+m.createBranchLabel()+" ›", width),
 	}
 }
 
@@ -267,14 +301,14 @@ func (m Model) formRow(field int, label, value string, width int) string {
 }
 
 // renderCreateForm renders the new-session form: name, description,
-// project picker, base-branch picker. Tab/↑↓ move fields; ←→ cycle the
-// choices; Enter creates.
+// project picker, branch mode, base-branch picker. Tab/↑↓ move fields;
+// space opens the pickers; ←→ toggles the mode; Enter creates.
 func (m Model) renderCreateForm(height int) string {
 	var b strings.Builder
 	b.WriteString(m.theme.header.Render("new session") + "\n\n")
 	for _, row := range m.createFormRows(maxInt(m.widthC*2/3, 60)) {
 		b.WriteString(row + "\n")
 	}
-	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · space filter project/base · Enter create · Esc cancel"))
+	b.WriteString("\n" + m.theme.dim.Render("tab/↑↓ field · space picks project/branch · ←→ mode · Enter create · Esc cancel"))
 	return m.theme.detailBox("create session", b.String(), maxInt(m.widthC*2/3, 60), height)
 }

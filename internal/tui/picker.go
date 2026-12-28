@@ -151,6 +151,9 @@ func (m Model) renderPicker(height int) string {
 	what := "project"
 	if m.pickKind == fieldBase {
 		what = "base branch"
+		if m.createExisting {
+			what = "branch to attach"
+		}
 	}
 	var b strings.Builder
 	b.WriteString(m.theme.project.Render("filter: ") + m.pickQuery + "\n\n")

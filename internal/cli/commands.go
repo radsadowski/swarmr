@@ -128,6 +128,7 @@ var (
 	sessionProject string
 	sessionAgent   string
 	sessionBase    string
+	sessionBranch  string
 	sessionDesc    string
 	cleanupChoice  string
 )
@@ -137,6 +138,9 @@ func newSessionNewCmd() *cobra.Command {
 		Use:   "new --slug <name>",
 		Short: "Create a session: worktree, branch, zellij tab, agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if sessionBranch != "" && sessionBase != "" {
+				return fmt.Errorf("--branch and --base are mutually exclusive")
+			}
 			root, err := resolveProject()
 			if err != nil {
 				return err
@@ -151,11 +155,12 @@ func newSessionNewCmd() *cobra.Command {
 			}
 			mgr := session.New(store, zellij.NewExecDriver(), cfg)
 			mf, err := mgr.Create(session.CreateOpts{
-				Root:        root,
-				Slug:        sessionSlug,
-				AgentKind:   sessionAgent,
-				Base:        sessionBase,
-				Description: sessionDesc,
+				Root:           root,
+				Slug:           sessionSlug,
+				AgentKind:      sessionAgent,
+				Base:           sessionBase,
+				ExistingBranch: sessionBranch,
+				Description:    sessionDesc,
 			})
 			if err != nil {
 				return err
@@ -171,6 +176,7 @@ func newSessionNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&sessionProject, "project", "", "project root (default: current repository)")
 	cmd.Flags().StringVar(&sessionAgent, "agent", "kimchi", "agent kind")
 	cmd.Flags().StringVar(&sessionBase, "base", "", "base branch (default: the repository default)")
+	cmd.Flags().StringVar(&sessionBranch, "branch", "", "attach to an existing branch instead of creating one")
 	cmd.Flags().StringVar(&sessionDesc, "desc", "", "session description")
 	_ = cmd.MarkFlagRequired("slug")
 	return cmd

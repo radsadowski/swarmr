@@ -9,6 +9,7 @@ Manage AI coding agent sessions in zellij tabs.
 - Each session runs in a zellij tab. The tab gets a worktree at `.worktrees/<slug>` and a branch at `swarmr/<slug>` in your repository.
 - The agent reports hook events. `swarmr` turns them into live status states.
 - Bare `swarmr` inside zellij opens a floating dashboard. The dashboard lists every session on this machine, across all projects.
+- Inside zellij, press `Alt m` to open the dashboard in a floating pane.
 - Kimchi is the day-1 agent. The hook integration writes Claude-format hooks. When Claude Code shares the same settings file, run `swarmr init --minimal`.
 
 ## ✅ Prerequisites
@@ -54,13 +55,13 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
 ## 🚀 Quick start
 
 1. Start a zellij session. Bare `swarmr` needs one.
-2. Install the hook integration:
+2. Install the hook integration and the zellij keybind:
 
    ```sh
    swarmr init
    ```
 
-   This merges hook entries into `~/.claude/settings.json`. It writes a `.bak` backup first. Running it again changes nothing.
+   This merges hook entries into `~/.claude/settings.json` and an `Alt m` keybind into the zellij `config.kdl`. It writes a `.bak` backup first. Running it again changes nothing. Start a new zellij session to load the keybind.
 3. Enable the Kimchi hook adapter:
 
    ```sh
@@ -73,6 +74,8 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
    ```sh
    swarmr
    ```
+
+   Or press `Alt m` inside zellij.
 5. Create a session from the dashboard, or from a terminal:
 
    ```sh
@@ -97,7 +100,7 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
 |---|---|
 | `swarmr` | Open the dashboard in a floating zellij pane. Needs a zellij session. |
 | `swarmr tui` | Run the dashboard in the current pane. |
-| `swarmr init [--minimal]` | Merge the hook integration into `~/.claude/settings.json`. `--minimal` writes only the events Claude Code itself understands. |
+| `swarmr init [--minimal]` | Merge the hook integration into `~/.claude/settings.json` and the `Alt m` dashboard keybind into the zellij config. `--minimal` writes only the events Claude Code itself understands. |
 | `swarmr hook` | Internal. Read one agent hook event from stdin. Always exits 0, so it never fails the agent. |
 | `swarmr launch <session-id>` | Stamp the zellij tab identity into the session manifest, then exec the agent. Session tabs run this. |
 | `swarmr session list` | List known sessions with state, project, branch, and age. |
@@ -161,6 +164,8 @@ Config file: `$XDG_CONFIG_HOME/swarmr/config.toml`, or `~/.config/swarmr/config.
 | `colors` | per-state codes | Maps each status state to an ANSI 256-color code |
 
 State directory: `$XDG_STATE_HOME/swarmr`, or `~/.local/state/swarmr` by default. Each project gets a directory under `projects/`. Session manifests live at `projects/<project-key>/sessions/<session-id>.json`.
+
+`swarmr init` also merges an `Alt m` keybind into the zellij config: `$ZELLIJ_CONFIG_FILE`, `$ZELLIJ_CONFIG_DIR/config.kdl`, or `~/.config/zellij/config.kdl`. The keybind runs `swarmr tui` in a floating pane. A marker-delimited block lets a later `swarmr init` update the binding without touching the rest of the file. If the config already binds `Alt m` elsewhere, `swarmr init` stops and leaves the file untouched.
 
 ## 🩺 Troubleshooting
 

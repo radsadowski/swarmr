@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"swarmr/internal/config"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
@@ -163,14 +165,14 @@ func TestReviewChooserEmptyAndRendering(t *testing.T) {
 
 func TestReviewFooterAndHelp(t *testing.T) {
 	m := Model{theme: newTheme(config.Default()), mode: modeReview}
-	if got := m.footer(); !strings.Contains(got, "Enter start review") {
+	if got := ansi.Strip(m.footer()); !strings.Contains(got, "start") {
 		t.Errorf("review footer = %q", got)
 	}
 	if got := m.renderHelp(40); !strings.Contains(got, "review a session with Ponytail") {
 		t.Errorf("help lacks review binding: %q", got)
 	}
 	m.mode = modeList
-	if got := m.footer(); !strings.Contains(got, "r review") {
+	if got := ansi.Strip(m.footer()); !strings.Contains(got, "r review") {
 		t.Errorf("list footer = %q", got)
 	}
 }

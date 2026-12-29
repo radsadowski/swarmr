@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"swarmr/internal/config"
 	"swarmr/internal/manifest"
 	"swarmr/internal/session"
@@ -369,6 +372,101 @@ func TestDetailPreviewShowsTail(t *testing.T) {
 	}
 	if strings.Contains(out, "line-01") {
 		t.Error("preview must clip to the tail, oldest lines must not render")
+	}
+}
+
+func TestListWindowFollowsSelection(t *testing.T) {
+	var rows []Row
+	for i := 0; i < 30; i++ {
+		slug := fmt.Sprintf("sess-%02d", i)
+		rows = append(rows, Row{Manifest: row(fmt.Sprintf("s%d", i), "p", slug, "z", "terminal_1", 1)})
+	}
+	th := newTheme(config.Default())
+
+	// The cursor at the bottom must stay inside the window: the early
+	// rows scroll out instead of the selection disappearing below the
+	// fold, which the old clip-based list allowed.
+	m := Model{theme: th, rows: rows}
+	m.selectAt(29)
+	out := m.renderList(60, 6)
+	if !strings.Contains(out, "sess-29") {
+		t.Errorf("bottom selection must stay visible: %q", out)
+	}
+	if strings.Contains(out, "sess-00") {
+		t.Errorf("early rows must scroll out of the window: %q", out)
+	}
+	if got := len(strings.Split(strings.TrimRight(out, "\n"), "\n")); got > 6 {
+		t.Errorf("window must not exceed its height: %d lines", got)
+	}
+
+	// The cursor at the top sees the first rows.
+	m.selectAt(0)
+	out = m.renderList(60, 6)
+	if !strings.Contains(out, "sess-00") || strings.Contains(out, "sess-29") {
+		t.Errorf("top selection must show the first rows: %q", out)
+	}
+}
+
+func TestLiveFilter(t *testing.T) {
+	m := Model{theme: newTheme(config.Default()), mode: modeFilter, rows: []Row{
+		{Manifest: row("s1", "alpha", "fix-login", "z", "terminal_1", 1)},
+		{Manifest: row("s2", "beta", "api-2", "z", "terminal_2", 2)},
+	}}
+	m.filterInput = newInput("")
+	m.filterInput.Focus()
+
+	updated, _ := m.handleModeKey(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	mm := updated.(Model)
+	if mm.filter != "f" {
+		t.Fatalf("filter must follow the input live, got %q", mm.filter)
+	}
+	if len(mm.visible()) != 1 || mm.visible()[0].Manifest.Slug != "fix-login" {
+		t.Errorf("live filter must narrow the list: %+v", mm.visible())
+	}
+
+	// Enter keeps the filter, esc clears it.
+	kept, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	mk := kept.(Model)
+	if mk.mode != modeList || mk.filter != "f" {
+		t.Errorf("enter must close the filter and keep it: mode=%v filter=%q", mk.mode, mk.filter)
+	}
+	mk.mode = modeFilter
+	cleared, _ := mk.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	mc := cleared.(Model)
+	if mc.filter != "" || len(mc.visible()) != 2 {
+		t.Errorf("esc must clear the filter: filter=%q visible=%d", mc.filter, len(mc.visible()))
+	}
+}
+
+func TestToastLifecycle(t *testing.T) {
+	m := Model{theme: newTheme(config.Default()), widthC: 80}
+
+	m.note = "created fix-login"
+	m.noteAt = time.Now()
+	if got := m.toastLine(); !strings.Contains(got, "created fix-login") {
+		t.Errorf("fresh note must toast: %q", got)
+	}
+	m.noteAt = time.Now().Add(-2 * noteTTL)
+	if got := m.toastLine(); got != "" {
+		t.Errorf("stale note must be gone: %q", got)
+	}
+
+	// Errors outrank notes on the same line.
+	m.err = errStr("boom")
+	m.errAt = time.Now()
+	m.noteAt = time.Now()
+	if got := m.toastLine(); !strings.Contains(got, "boom") {
+		t.Errorf("errors must outrank notes: %q", got)
+	}
+	if got := m.footer(); !strings.Contains(got, "boom") {
+		t.Errorf("the toast must replace the footer chips: %q", got)
+	}
+
+	// Once the toast expires, the keybinding chips return.
+	m.errAt = time.Now().Add(-2 * errTTL)
+	m.noteAt = time.Now().Add(-2 * noteTTL)
+	if got := ansi.Strip(m.footer()); !strings.Contains(got, "n new") {
+		t.Errorf("footer must return to chips: %q", got)
 	}
 }
 

@@ -5,88 +5,159 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/lipgloss/v2"
+
 	"swarmr/internal/manifest"
 )
 
-// renderList renders the project-grouped session list.
+// List column layout: glyph, slug, state pill, age. The slug column
+// takes whatever width is left, so the row fills the panel instead of
+// truncating at a fixed 24 cells.
+const (
+	rowChrome = 2 + 1 + pillW + 1 + 4 // glyph+gap, gap, pill, gap, age
+	ageW      = 4
+)
+
+// slugWidth returns the slug column width for a panel content width.
+func slugWidth(width int) int {
+	return maxInt(width-rowChrome, 8)
+}
+
+// renderList renders the project-grouped session list inside a window
+// that follows the selection: the cursor is kept near the middle of
+// the view, so it never scrolls below the fold.
 func (m Model) renderList(width, height int) string {
 	t := m.theme
 	var b strings.Builder
-	if len(m.visible()) > 0 {
-		b.WriteString(m.renderHeader(width))
-		b.WriteString("\n")
-	}
-	curProject := ""
-	for i, row := range m.visible() {
-		mf := row.Manifest
-		if mf.Project.Name != curProject {
-			curProject = mf.Project.Name
-			if i > 0 {
-				b.WriteString("\n")
-			}
-			b.WriteString(t.project.Render(truncate(pad(curProject, width), width)))
-			b.WriteString("\n")
-		}
-		b.WriteString(m.renderRow(row, i == m.selectedIndex(), width))
-		b.WriteString("\n")
-	}
-	if len(m.visible()) == 0 {
+	b.WriteString(m.renderHeader(width))
+	b.WriteString("\n")
+
+	vis := m.visible()
+	if len(vis) == 0 {
 		b.WriteString(t.dim.Render("no sessions — press n to create one"))
+		return b.String()
+	}
+
+	// Entries are the display lines: group headers, group separators,
+	// and session rows, each tagged with its row index (-1 for chrome).
+	type entry struct {
+		text string
+		row  int
+	}
+	entries := make([]entry, 0, len(vis)*2)
+	curProject := ""
+	for i, row := range vis {
+		if name := row.Manifest.Project.Name; name != curProject {
+			curProject = name
+			if i > 0 {
+				entries = append(entries, entry{"", -1})
+			}
+			entries = append(entries, entry{t.project.Render(pad(truncate(curProject, width), width)), -1})
+		}
+		entries = append(entries, entry{m.renderRow(row, i == m.selectedIndex(), width), i})
+	}
+
+	// Window: center on the selected entry, clamped to the list bounds.
+	rows := maxInt(height-1, 1) // one line is the column header
+	selEntry := 0
+	for i, e := range entries {
+		if e.row >= 0 {
+			selEntry = i
+			break
+		}
+	}
+	sel := m.selectedIndex()
+	for i, e := range entries {
+		if e.row == sel {
+			selEntry = i
+			break
+		}
+	}
+	first := selEntry - rows/2
+	if first+rows > len(entries) {
+		first = maxInt(len(entries)-rows, 0)
+	}
+	if first < 0 {
+		first = 0
+	}
+	last := min(first+rows, len(entries))
+	for _, e := range entries[first:last] {
+		b.WriteString(e.text)
 		b.WriteString("\n")
 	}
-	return clipLines(b.String(), height)
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // renderHeader renders the column titles, aligned with the row layout:
 // the state glyph cell plus the session name, status, and age columns.
 func (m Model) renderHeader(width int) string {
-	line := fmt.Sprintf("  %s %s %s",
-		pad("SESSION", 24),
-		pad("STATUS", 8),
-		"AGE",
-	)
+	line := "  " + pad("SESSION", slugWidth(width)) + " " + pad("STATUS", pillW) + " " + pad("AGE", ageW)
 	return m.theme.dim.Render(pad(truncate(line, width), width))
 }
 
+// renderRow renders one session row. Every cell is a separately
+// styled span that carries the selection background itself, so the
+// colored glyph and state pill survive inside the selection bar and
+// the bar still covers the full width.
 func (m Model) renderRow(row Row, selected bool, width int) string {
 	t := m.theme
 	mf := row.Manifest
+	st := mf.Status.State
 	age := ageOf(mf.Status.LastEventAt, mf.UpdatedAt)
-	// The bar spans the full pane width, so the selected row is built
-	// from plain text only: inner ANSI (colored glyph, dim age) ends in
-	// a reset that would kill the background after the first cell.
-	plain := fmt.Sprintf("%s %s %s %s",
-		Glyphs[stateGlyph(mf.Status.State)],
-		pad(truncate(mf.Slug, 24), 24),
-		pad(string(mf.Status.State), 8),
-		age,
-	)
-	plain = pad(truncate(plain, width), width)
-	if selected {
-		return t.selected.Render(plain)
+	slugW := slugWidth(width)
+
+	var glyphStyle, slugStyle, ageStyle lipgloss.Style
+	switch {
+	case selected:
+		glyphStyle = lipgloss.NewStyle().Background(lipgloss.Color(selBg)).
+			Foreground(lipgloss.Color(stateCode(t, st))).Bold(true)
+		slugStyle = lipgloss.NewStyle().Background(lipgloss.Color(selBg)).
+			Foreground(lipgloss.Color("15")).Bold(true)
+		ageStyle = lipgloss.NewStyle().Background(lipgloss.Color(selBg)).
+			Foreground(lipgloss.Color("15"))
+	case st == manifest.StateDead || !row.Live:
+		glyphStyle = t.dim
+		slugStyle = t.dim
+		ageStyle = t.dim
+	default:
+		glyphStyle = t.stateStyle(st)
+		slugStyle = lipglossPlain
+		ageStyle = t.dim
 	}
-	line := fmt.Sprintf("%s %s %s %s",
-		t.glyph(mf.Status.State),
-		pad(truncate(mf.Slug, 24), 24),
-		pad(string(mf.Status.State), 8),
-		t.dim.Render(age),
-	)
-	line = pad(truncate(line, width), width)
-	if mf.Status.State == manifest.StateDead || !row.Live {
-		// Dim the plain text: wrapping ANSI-bearing text in dim gets
-		// cancelled by the glyph's reset too.
-		return t.dim.Render(plain)
+
+	g := Glyphs[st]
+	if g == "" {
+		g = Glyphs[manifest.StateUnknown]
+	}
+
+	slug := pad(truncate(mf.Slug, slugW), slugW)
+	line := glyphStyle.Render(g+" ") +
+		renderMatch(slug, m.filter, slugStyle) + slugStyle.Render(" ") +
+		t.statePill(st) +
+		ageStyle.Render(" "+pad(age, ageW))
+	if fill := width - lipgloss.Width(line); fill > 0 {
+		padStyle := lipglossPlain
+		if selected {
+			padStyle = lipgloss.NewStyle().Background(lipgloss.Color(selBg))
+		}
+		line += padStyle.Render(strings.Repeat(" ", fill))
 	}
 	return line
 }
 
-// stateGlyph maps a state to its plain glyph rune, for rows rendered
-// without per-cell styling.
-func stateGlyph(state manifest.State) manifest.State {
-	if _, ok := Glyphs[state]; ok {
-		return state
+// renderMatch renders a slug column value, emphasizing the part that
+// matches the active filter. The match style builds on the base style,
+// so the underline stays visible inside the selection bar too.
+func renderMatch(s, filter string, base lipgloss.Style) string {
+	if filter == "" {
+		return base.Render(s)
 	}
-	return manifest.StateUnknown
+	i := indexOfFold(s, filter)
+	if i < 0 {
+		return base.Render(s)
+	}
+	match := base.Underline(true).Bold(true)
+	return base.Render(s[:i]) + match.Render(s[i:i+len(filter)]) + base.Render(s[i+len(filter):])
 }
 
 // ageOf returns a short human age for the last activity.

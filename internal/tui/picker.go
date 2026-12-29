@@ -22,11 +22,21 @@ func (m Model) openPicker(kind int, initialQuery string) (tea.Model, tea.Cmd) {
 	case fieldProject:
 		m.pickChoices = append([]string(nil), m.createProjects...)
 	default:
-		m.pickChoices = append([]string(nil), m.createBranches...)
+		m.pickChoices = m.createBranchLabels()
 	}
 	m.pickCursor = 0
 	m.recomputeFiltered()
 	return m, nil
+}
+
+// createBranchLabels returns the labels of the branch choices. The
+// picker rows are the labels, so a remote branch shows as origin/feature.
+func (m Model) createBranchLabels() []string {
+	out := make([]string, 0, len(m.createBranches))
+	for _, ref := range m.createBranches {
+		out = append(out, ref.Label())
+	}
+	return out
 }
 
 // closePicker dismisses the picker without changing the choice.
@@ -74,6 +84,10 @@ func (m Model) pickerKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
 		return m.pickerMove(-1)
 	case "down", "ctrl+n":
 		return m.pickerMove(1)
+	case "ctrl+r":
+		// Fetch the remote branches. The picker stays open, and the
+		// fetch result refreshes its rows.
+		return m, m.fetchCreateCmd()
 	case "backspace":
 		if m.pickQuery != "" {
 			runes := []rune(m.pickQuery)
@@ -120,10 +134,19 @@ func (m Model) pickerSelect() (tea.Model, tea.Cmd) {
 	case fieldProject:
 		m.createProjIndex = chosen
 		m.loadCreateBranches()
+		// The new project has its own remote branches, so they are
+		// fetched now.
+		return m.closePickerCmd(m.fetchCreateCmd())
 	default:
 		m.createBranchIdx = chosen
 	}
 	return m.closePicker()
+}
+
+// closePickerCmd dismisses the picker and runs a command.
+func (m Model) closePickerCmd(cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	m2, _ := m.closePicker()
+	return m2, cmd
 }
 
 // pickerVisibleRowsSlice returns the choices to render, windowed around
@@ -174,7 +197,7 @@ func (m Model) renderPicker(height int) string {
 	if len(m.pickFiltered) > pickerVisibleRows {
 		b.WriteString(m.theme.dim.Render("  … more below (↓)") + "\n")
 	}
-	b.WriteString("\n" + m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel") + "\n" + m.theme.dim.Render("add more with: swarmr project add <path>"))
+	b.WriteString("\n" + m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · ctrl+r fetch · Esc cancel") + "\n" + m.theme.dim.Render("add more with: swarmr project add <path>"))
 	return m.theme.detailBox("select "+what, b.String(), maxInt(m.widthC*2/3, 60), height)
 }
 

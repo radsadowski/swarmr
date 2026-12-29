@@ -9,6 +9,7 @@ import (
 
 	"swarmr/internal/config"
 	"swarmr/internal/gc"
+	"swarmr/internal/gitutil"
 	"swarmr/internal/manifest"
 	"swarmr/internal/prlink"
 	"swarmr/internal/session"
@@ -87,7 +88,9 @@ type Model struct {
 	createField     int
 	createProjects  []string
 	createProjIndex int
-	createBranches  []string
+	// createBranches holds the local and the remote branches the form
+	// offers. The default branch comes first.
+	createBranches  []gitutil.BranchRef
 	createBranchIdx int
 	// createExisting is the branch mode: false cuts a new branch from
 	// the base choice, true attaches to an existing branch.
@@ -452,6 +455,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.note = "created " + msg.mf.Slug
 		return m, refreshCmd(m.deps)
 
+	case fetchDoneMsg:
+		if msg.err != nil {
+			m.note = "fetch failed: " + msg.err.Error()
+			return m, nil
+		}
+		// The branch list is only refreshed for the project the fetch
+		// ran for. A result for a project the user has left is dropped.
+		if m.mode != modeCreate || msg.root != m.createRoot() {
+			return m, nil
+		}
+		m.loadCreateBranches()
+		if m.pickOpen && m.pickKind == fieldBase {
+			// The picker shows the branches, so its rows must be
+			// rebuilt with the new list.
+			m.pickChoices = m.createBranchLabels()
+			m.recomputeFiltered()
+		}
+		m.note = "fetched"
+		return m, nil
+
 	case reviewDoneMsg:
 		if msg.mf != nil {
 			m.selected = msg.mf.SessionID
@@ -652,9 +675,9 @@ func (m Model) footer() string {
 	switch m.mode {
 	case modeCreate:
 		if m.pickOpen {
-			return m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · Esc cancel")
+			return m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · ctrl+r fetch · Esc cancel")
 		}
-		return m.theme.dim.Render("name/desc text · ↑↓ field · space picks project/branch · ←→ mode · Enter create · Esc cancel")
+		return m.theme.dim.Render("name/desc text · ↑↓ field · space picks project/branch · ←→ mode · ctrl+r fetch · Enter create · Esc cancel")
 	case modePrompt:
 		return m.theme.dim.Render("text + Enter send · Esc cancel")
 	case modeFilter:

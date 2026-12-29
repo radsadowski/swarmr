@@ -40,6 +40,14 @@ type createDoneMsg struct {
 	err error
 }
 
+// fetchDoneMsg reports the result of one background fetch. The root is
+// the project the fetch ran for, so a result for a project the user has
+// left can be dropped.
+type fetchDoneMsg struct {
+	root string
+	err  error
+}
+
 // actionMsg reports a finished action (prompt, kill, gc).
 type actionMsg struct {
 	note string
@@ -63,6 +71,17 @@ func createCmd(d deps, o session.CreateOpts) tea.Cmd {
 	return func() tea.Msg {
 		mf, err := d.mgr.Create(o)
 		return createDoneMsg{mf: mf, err: err}
+	}
+}
+
+// fetchCmd runs a git fetch for a project off the update loop.
+func fetchCmd(root string) tea.Cmd {
+	return func() tea.Msg {
+		repo, err := openRepo(root)
+		if err != nil {
+			return fetchDoneMsg{root: root, err: err}
+		}
+		return fetchDoneMsg{root: root, err: repo.Fetch()}
 	}
 }
 
@@ -99,13 +118,36 @@ func (m Model) startCreate() (tea.Model, tea.Cmd) {
 	m.createProjects = projects
 	m.createProjIndex = 0
 	m.loadCreateBranches()
-	cmd := m.createInput.Focus()
+	cmd := tea.Batch(m.createInput.Focus(), m.fetchCreateCmd())
 	return m, cmd
 }
 
+// createRoot returns the project root the create form works on.
+func (m Model) createRoot() string {
+	if m.createProjIndex < len(m.createProjects) {
+		return m.createProjects[m.createProjIndex]
+	}
+	return m.deps.currentProjectRoot()
+}
+
+// fetchCreateCmd starts a fetch for the selected project. The fetch runs
+// off the update loop, so the form stays usable while it runs.
+func (m Model) fetchCreateCmd() tea.Cmd {
+	root := m.createRoot()
+	if root == "" {
+		return nil
+	}
+	return fetchCmd(root)
+}
+
 // loadCreateBranches refreshes the base-branch choices for the selected
-// project, with the default branch first.
+// project: the default branch first, then the other local branches, then
+// the remote branches. The chosen branch stays chosen.
 func (m *Model) loadCreateBranches() {
+	chosen := ""
+	if m.createBranchIdx < len(m.createBranches) {
+		chosen = m.createBranches[m.createBranchIdx].Label()
+	}
 	m.createBranches = nil
 	m.createBranchIdx = 0
 	if m.createProjIndex >= len(m.createProjects) {
@@ -116,22 +158,37 @@ func (m *Model) loadCreateBranches() {
 	if err != nil {
 		return
 	}
+	def, defErr := repo.DefaultBranchRef()
+	ordered := []gitutil.BranchRef{}
+	// The default branch comes first, even when only the remote holds
+	// it.
+	if defErr == nil {
+		ordered = append(ordered, def)
+	}
 	branches, err := repo.Branches()
 	if err != nil {
 		return
 	}
-	def, defErr := repo.DefaultBranch()
-	ordered := []string{}
-	if defErr == nil {
-		ordered = append(ordered, def)
-	}
 	for _, b := range branches {
-		if defErr == nil && b == def {
+		if defErr == nil && b == def.Name && !def.IsRemote() {
 			continue
 		}
-		ordered = append(ordered, b)
+		ordered = append(ordered, gitutil.BranchRef{Name: b})
+	}
+	// The remote branches come last, so a local branch stays the easy
+	// choice.
+	if remote, err := repo.RemoteBranches(); err == nil {
+		ordered = append(ordered, remote...)
 	}
 	m.createBranches = ordered
+	if chosen != "" {
+		for i, ref := range ordered {
+			if ref.Label() == chosen {
+				m.createBranchIdx = i
+				break
+			}
+		}
+	}
 }
 
 // createFieldMove moves between the name/desc/project/base fields.
@@ -173,6 +230,9 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 		return m.createFieldMove(1)
 	case "up", "shift+tab":
 		return m.createFieldMove(-1)
+	case "ctrl+r":
+		// Fetch the remote branches. The key works in the picker too.
+		return m, m.fetchCreateCmd()
 	}
 	switch m.createField {
 	case fieldProject:
@@ -217,7 +277,7 @@ func (m Model) submitCreate() (tea.Model, tea.Cmd) {
 	if m.createProjIndex < len(m.createProjects) {
 		root = m.createProjects[m.createProjIndex]
 	}
-	base := ""
+	base := gitutil.BranchRef{}
 	if m.createBranchIdx < len(m.createBranches) {
 		base = m.createBranches[m.createBranchIdx]
 	}
@@ -228,7 +288,7 @@ func (m Model) submitCreate() (tea.Model, tea.Cmd) {
 		Description: m.createDescInput.Value(),
 	}
 	if m.createExisting {
-		if base == "" {
+		if base.Name == "" {
 			return m, reportNote("no branch to attach")
 		}
 		opts.ExistingBranch = base
@@ -251,7 +311,7 @@ func (m Model) createProjectLabel() string {
 // list serves both modes: the base to cut from, or the branch to attach.
 func (m Model) createBranchLabel() string {
 	if m.createBranchIdx < len(m.createBranches) {
-		return m.createBranches[m.createBranchIdx]
+		return m.createBranches[m.createBranchIdx].Label()
 	}
 	if m.createExisting {
 		return "choose a branch"

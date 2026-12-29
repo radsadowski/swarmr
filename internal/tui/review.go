@@ -117,16 +117,16 @@ func reviewCmd(d deps, sourceSessionID string) tea.Cmd {
 	}
 }
 
-func (m Model) renderReview(height int) string {
+func (m Model) renderReview(budget int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.header.Render("review session") + "\n\n")
 	if len(m.reviewRows) == 0 {
 		b.WriteString(m.theme.dim.Render("no sessions have a retained worktree and Kimchi conversation") + "\n")
-		return clipLines(b.String(), height)
+		return m.theme.detailBox("review session", clipLines(b.String(), maxInt(budget-2, 3)), 56, 0)
 	}
 
-	// Keep the selected row in view when the source list exceeds the pane.
-	maxRows := maxInt(height-5, 1)
+	// Keep the selected row in view when the source list exceeds the
+	// dialog budget.
+	maxRows := maxInt(budget-6, 1)
 	if m.reviewIndex < 0 {
 		m.reviewIndex = 0
 	}
@@ -141,7 +141,7 @@ func (m Model) renderReview(height int) string {
 	if end > len(m.reviewRows) {
 		end = len(m.reviewRows)
 	}
-	width := maxInt(m.widthC-4, 1)
+	width := min(maxInt(m.widthC-4, 34), 78)
 	for i := start; i < end; i++ {
 		mf := m.reviewRows[i].Manifest
 		line := fmt.Sprintf("%s/%s  [%s]  %s", mf.Project.Name, mf.Slug, mf.Status.State, mf.Worktree.Branch)
@@ -151,8 +151,9 @@ func (m Model) renderReview(height int) string {
 			prefix = "> "
 			style = m.theme.selected
 		}
-		b.WriteString(style.Render(prefix+truncate(line, width)) + "\n")
+		b.WriteString(style.Render(prefix+truncate(line, width-4)) + "\n")
 	}
-	b.WriteString("\n" + m.theme.dim.Render(truncate("Source prompts are blocked until the review closes. Direct terminal edits remain possible.", width)))
-	return clipLines(b.String(), height)
+	b.WriteString("\n" + m.theme.dim.Render(truncate("Source prompts are blocked until the review closes. Direct terminal edits remain possible.", width-4)))
+	content := clipLines(b.String(), maxInt(budget-2, 3))
+	return m.theme.detailBox("review session", content, width, 0)
 }

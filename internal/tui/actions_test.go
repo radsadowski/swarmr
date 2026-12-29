@@ -866,11 +866,11 @@ func TestCreateFormFetchFailure(t *testing.T) {
 	m2, _ := m.handleKey("n")
 	mm := m2.(Model)
 
-	// A failed fetch reports the reason.
+	// A failed fetch reports the reason as an error toast.
 	m3, _ := mm.Update(fetchDoneMsg{root: repoA, err: fmt.Errorf("no network")})
 	mm = m3.(Model)
-	if !strings.Contains(mm.note, "fetch failed") || !strings.Contains(mm.note, "no network") {
-		t.Errorf("note = %q, want the failure reason", mm.note)
+	if mm.err == nil || !strings.Contains(mm.err.Error(), "no network") {
+		t.Errorf("err = %v, want the failure reason", mm.err)
 	}
 }
 

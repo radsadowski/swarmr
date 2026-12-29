@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"swarmr/internal/config"
 	"swarmr/internal/gc"
@@ -123,7 +126,9 @@ type Model struct {
 	previewErr    error
 
 	note    string // transient feedback line
+	noteAt  time.Time
 	err     error
+	errAt   time.Time
 	filter  string
 	widthC  int
 	heightC int
@@ -457,7 +462,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case fetchDoneMsg:
 		if msg.err != nil {
-			m.note = "fetch failed: " + msg.err.Error()
+			m.err = msg.err
+			m.errAt = time.Now()
 			return m, nil
 		}
 		// The branch list is only refreshed for the project the fetch
@@ -473,6 +479,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recomputeFiltered()
 		}
 		m.note = "fetched"
+		m.noteAt = time.Now()
 		return m, nil
 
 	case reviewDoneMsg:
@@ -545,6 +552,9 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		var cmd tea.Cmd
 		m.filterInput, cmd = m.filterInput.Update(msg)
+		// Live filtering: the list follows the input as it is typed,
+		// lazygit-style, instead of waiting for Enter.
+		m.filter = m.filterInput.Value()
 		return m, cmd
 
 	case modeKill:
@@ -607,23 +617,16 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // View implements tea.Model.
 func (m Model) View() tea.View {
-	header := m.theme.header.Render(pad("swarmr · agent sessions", maxInt(m.widthC-2, 10)))
-	if m.err != nil {
-		header += "  " + m.theme.errText.Render(truncate(m.err.Error(), 60))
-	} else if m.note != "" {
-		header += "  " + m.theme.dim.Render(truncate(m.note, 60))
-	}
-
 	bodyHeight := maxInt(m.heightC-4, 4)
 	var body string
 	extraLine := ""
 	switch m.mode {
 	case modeKill:
-		body = m.renderKill(bodyHeight)
+		body = m.overlay(m.renderKill(bodyHeight), bodyHeight)
 	case modeGC:
-		body = m.renderGC(bodyHeight)
+		body = m.overlay(m.renderGC(bodyHeight), bodyHeight)
 	case modeReview:
-		body = m.renderReview(bodyHeight)
+		body = m.overlay(m.renderReview(bodyHeight), bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
 	case modeNotice:
@@ -637,19 +640,15 @@ func (m Model) View() tea.View {
 			body = m.renderCreateForm(bodyHeight)
 		}
 	case modePrompt:
-		body = m.renderPromptForm(bodyHeight)
+		body = m.overlay(m.renderPromptForm(bodyHeight), bodyHeight)
 	case modeFilter:
-		list := m.renderList(m.listWidth(), maxInt(bodyHeight-1, 2))
-		detail := m.renderDetail(m.detailWidth(), maxInt(bodyHeight-1, 2))
-		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
+		body = m.renderBody(maxInt(bodyHeight+1, 3))
 		extraLine = m.renderFilterBar()
 	default:
-		list := m.renderList(m.listWidth(), bodyHeight)
-		detail := m.renderDetail(m.detailWidth(), bodyHeight)
-		body = joinHorizontalTop(list, detail, m.listWidth(), m.detailWidth())
+		body = m.renderBody(bodyHeight)
 	}
 
-	content := header + "\n" + body
+	content := m.headerLine() + "\n" + body
 	if extraLine != "" {
 		content += "\n" + extraLine
 	}
@@ -671,34 +670,147 @@ func (m Model) View() tea.View {
 	return v
 }
 
+// toast lifetimes: notes dismiss quickly, errors linger longer so
+// they can actually be read.
+const (
+	noteTTL = 4 * time.Second
+	errTTL  = 8 * time.Second
+)
+
+// footer renders the options bar: one keybinding chip per action for
+// the current mode, in the lazygit options-line style. While a fresh
+// toast exists it replaces the chips, so feedback always wins the
+// line it needs.
 func (m Model) footer() string {
+	if toast := m.toastLine(); toast != "" {
+		return toast
+	}
+	t := m.theme
+	var chips [][]string
 	switch m.mode {
 	case modeCreate:
 		if m.pickOpen {
-			return m.theme.dim.Render("type to filter · ↑↓ choose · Enter pick · ctrl+r fetch · Esc cancel")
+			chips = [][]string{{"↑↓", "choose"}, {"⏎", "pick"}, {"ctrl+r", "fetch"}, {"esc", "cancel"}}
+		} else {
+			chips = [][]string{{"↑↓", "field"}, {"space", "pick"}, {"←→", "mode"}, {"ctrl+r", "fetch"}, {"⏎", "create"}, {"esc", "cancel"}}
 		}
-		return m.theme.dim.Render("name/desc text · ↑↓ field · space picks project/branch · ←→ mode · ctrl+r fetch · Enter create · Esc cancel")
 	case modePrompt:
-		return m.theme.dim.Render("text + Enter send · Esc cancel")
+		chips = [][]string{{"⏎", "send"}, {"esc", "cancel"}}
 	case modeFilter:
-		return m.theme.dim.Render("filter + Enter apply · Esc clear")
+		chips = [][]string{{"⏎", "apply"}, {"esc", "clear"}}
 	case modeKill:
-		return m.theme.dim.Render("j/k choose cleanup · Enter confirm kill · Esc cancel")
+		chips = [][]string{{"↑↓", "choose"}, {"⏎", "confirm"}, {"esc", "cancel"}}
 	case modeGC:
-		return m.theme.dim.Render("j/k select item · Enter remove · Esc cancel")
+		chips = [][]string{{"↑↓", "select"}, {"⏎", "remove"}, {"esc", "cancel"}}
 	case modeReview:
-		return m.theme.dim.Render("j/k choose source · Enter start review · Esc cancel")
+		chips = [][]string{{"↑↓", "source"}, {"⏎", "start"}, {"esc", "cancel"}}
 	case modeHelp:
-		return m.theme.dim.Render("any key closes help")
+		chips = [][]string{{"any", "key closes help"}}
 	case modeNotice:
-		return m.theme.dim.Render("any key closes")
+		chips = [][]string{{"any", "key closes"}}
 	case modeInspect:
-		return m.theme.dim.Render("j/k scroll · esc back · updates every second")
+		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"esc", "back"}}
 	default:
-		return m.theme.dim.Render("j/k move · enter focus · n new · r review · s prompt · x kill · o open pr · G gc · / filter · ? help · q quit")
+		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"?", "help"}, {"q", "quit"}}
 	}
+	var b strings.Builder
+	for i, c := range chips {
+		if i > 0 {
+			b.WriteString(t.barBase().Render("  "))
+		}
+		b.WriteString(t.chip(c[0], c[1]))
+	}
+	if fill := maxInt(m.widthC, 10) - lipgloss.Width(b.String()); fill > 0 {
+		b.WriteString(t.barBase().Render(strings.Repeat(" ", fill)))
+	}
+	return b.String()
 }
 
+// toastLine renders transient feedback on the bar: errors in red,
+// notes in the accent color, until their TTL expires. The 1s refresh
+// loop re-renders, so expired toasts disappear on their own.
+func (m Model) toastLine() string {
+	w := maxInt(m.widthC, 10)
+	if m.err != nil && time.Since(m.errAt) < errTTL {
+		return m.theme.barErr().Render(" ✗ " + truncate(m.err.Error(), w-4))
+	}
+	if m.note != "" && time.Since(m.noteAt) < noteTTL {
+		return m.theme.barNote().Render(" " + truncate(m.note, w-2))
+	}
+	return ""
+}
+
+// headerLine renders the status bar: the app name, session counts,
+// the active filter, and a clock, spanning the terminal width.
+func (m Model) headerLine() string {
+	t := m.theme
+	w := maxInt(m.widthC, 10)
+	vis := m.visible()
+	running, waiting := 0, 0
+	for _, r := range vis {
+		switch r.Manifest.Status.State {
+		case manifest.StateRunning:
+			running++
+		case manifest.StateWaiting:
+			waiting++
+		}
+	}
+	var b strings.Builder
+	b.WriteString(t.barTitle().Render(" swarmr"))
+	if len(vis) > 0 {
+		b.WriteString(t.barDim().Render(fmt.Sprintf("  %d sessions · %d running · %d waiting", len(vis), running, waiting)))
+	}
+	right := ""
+	if m.filter != "" {
+		right += t.barFilter().Render(" ⌕ " + truncate(m.filter, 24))
+	}
+	right += t.barDim().Render(" " + time.Now().Format("15:04") + " ")
+	fill := w - lipgloss.Width(b.String()) - lipgloss.Width(right)
+	if fill < 1 {
+		fill = 1
+	}
+	b.WriteString(t.barBase().Render(strings.Repeat(" ", fill)))
+	b.WriteString(right)
+	return b.String()
+}
+
+// listTitle is the session list panel title: the cursor position,
+// or the active filter with its match count.
+func (m Model) listTitle() string {
+	vis := m.visible()
+	if len(vis) == 0 {
+		return "sessions"
+	}
+	pos := fmt.Sprintf("%d/%d", m.selectedIndex()+1, len(vis))
+	if m.filter != "" {
+		return "filter " + truncate(m.filter, 20) + " · " + pos
+	}
+	return "sessions · " + pos
+}
+
+// renderBody renders the main layout: the session list and detail
+// panels side by side, both in rounded bordered boxes that together
+// span the terminal width.
+func (m Model) renderBody(bodyHeight int) string {
+	listH := maxInt(bodyHeight-2, 3)
+	if m.widthC < 60 {
+		contentW := maxInt(m.widthC-4, 8)
+		return m.theme.detailBox(m.listTitle(), m.renderList(contentW, listH), maxInt(m.widthC, 10), bodyHeight)
+	}
+	lw, dw := m.listWidth(), m.detailWidth()
+	lc := maxInt(lw-4, 8)
+	list := m.theme.detailBox(m.listTitle(), m.renderList(lc, listH), lw, bodyHeight)
+	detail := m.renderDetail(dw, bodyHeight)
+	return joinHorizontalTop(list, detail, lw, dw)
+}
+
+// overlay centers a dialog box in the body area, the floating-modal
+// look the notice dialog already uses.
+func (m Model) overlay(box string, bodyHeight int) string {
+	return lipgloss.Place(maxInt(m.widthC, 10), maxInt(bodyHeight, 8), lipgloss.Center, lipgloss.Center, box)
+}
+
+// listWidth returns the outer width of the session list panel.
 func (m Model) listWidth() int {
 	if m.widthC < 60 {
 		return maxInt(m.widthC, 10)
@@ -706,11 +818,11 @@ func (m Model) listWidth() int {
 	return m.widthC * 2 / 5
 }
 
+// detailWidth returns the outer width of the detail panel: whatever
+// the list leaves of the terminal.
 func (m Model) detailWidth() int {
 	if m.widthC < 60 {
 		return 0
 	}
-	// The detail box adds 2 border columns on top of its Width, so the
-	// joined body must stay within the terminal: listWidth + box = widthC-1.
-	return m.widthC - m.listWidth() - 3
+	return m.widthC - m.listWidth()
 }

@@ -63,28 +63,25 @@ func TestBodyAlignment(t *testing.T) {
 	m.rows, _ = Reconcile(store, drv)
 	m.widthC, m.heightC = 100, 30
 
-	lw, dw := m.listWidth(), m.detailWidth()
-	body := joinHorizontalTop(m.renderList(lw, 20), m.renderDetail(dw, 20), lw, dw)
+	body := m.renderBody(26)
 
-	// lipgloss measures the detail box (border included) at exactly dw
-	// cells; joined with the 40-cell list column the body must stay
-	// within the terminal, with the border reserve as slack.
-	total := lw + dw + 2
+	// Both panels together must span the terminal exactly: no line
+	// may overflow, and the bordered rows must be uniform at the full
+	// width, which proves the columns start at the same cell on every
+	// row.
 	for i, line := range strings.Split(body, "\n") {
-		if w := lipgloss.Width(line); w > total {
-			t.Errorf("line %d is %d cells, terminal budget is %d: %q", i, w, total, line)
+		if w := lipgloss.Width(line); w > m.widthC {
+			t.Errorf("line %d is %d cells, terminal budget is %d: %q", i, w, m.widthC, line)
 		}
 	}
-	// The box borders must line up: every box line is exactly the box
-	// width, which proves the columns start at the same cell on every row.
 	uniform := 0
 	for _, line := range strings.Split(body, "\n") {
-		if lipgloss.Width(line) == lw+dw {
+		if lipgloss.Width(line) == m.widthC {
 			uniform++
 		}
 	}
 	if uniform < 5 {
-		t.Errorf("expected >=5 uniform box lines of %d cells, got %d", lw+dw, uniform)
+		t.Errorf("expected >=5 uniform panel lines of %d cells, got %d", m.widthC, uniform)
 	}
 }
 
@@ -112,20 +109,68 @@ func TestSelectedRowFullWidthBar(t *testing.T) {
 		}
 	}
 	// The selected row must be the k9s bar: bold light text on the
-	// accent background, covering the full width — with NO inner reset,
-	// which would otherwise kill the background after the glyph cell.
+	// accent background, covering the full width. Every visible cell
+	// is painted by a span that carries its own background, so no
+	// inner reset can punch a hole in the bar.
 	selected := m.renderRow(m.rows[0], true, width)
 	if lipgloss.Width(selected) != width {
 		t.Errorf("selected bar width = %d, want %d", lipgloss.Width(selected), width)
 	}
-	if !strings.Contains(selected, "48;5;61") {
+	if !strings.Contains(selected, "48;5;"+selBg) {
 		t.Errorf("selected bar missing the accent background: %q", selected)
 	}
-	if got := strings.Count(selected, "\x1b[m"); got != 1 {
-		t.Errorf("selected bar must be one uniform span, found %d resets: %q", got, selected)
+	if !strings.HasSuffix(selected, "\x1b[m") {
+		t.Errorf("the bar must close its last span at the end: %q", selected)
 	}
-	if !strings.HasSuffix(selected, " \x1b[m") {
-		t.Errorf("the reset must only close the bar at the end: %q", selected)
+	for _, part := range strings.Split(selected, "\x1b[m") {
+		if part == "" {
+			continue // boundary between adjacent spans
+		}
+		if !strings.HasPrefix(part, "\x1b[") {
+			t.Errorf("unstyled content between spans: %q", part)
+			continue
+		}
+		if end := strings.Index(part, "m"); !strings.Contains(part[:end], "48;5;") {
+			t.Errorf("span without a background paints a hole in the bar: %q", part[:end])
+		}
+	}
+}
+
+func TestStatePill(t *testing.T) {
+	th := newTheme(config.Default())
+	pill := th.statePill(manifest.StateRunning)
+	if stripped := ansi.Strip(pill); stripped != pad("running", pillW) {
+		t.Errorf("running pill = %q", stripped)
+	}
+	// The configured state color is the badge background.
+	if !strings.Contains(pill, "48;5;39") {
+		t.Errorf("pill must use the state color as background: %q", pill)
+	}
+	// Unknown and empty states normalize to the unknown badge.
+	if stripped := ansi.Strip(th.statePill(manifest.State("nope"))); stripped != pad("unknown", pillW) {
+		t.Errorf("unknown pill = %q", stripped)
+	}
+	if stripped := ansi.Strip(th.statePill("")); stripped != pad("unknown", pillW) {
+		t.Errorf("empty pill = %q", stripped)
+	}
+}
+
+func TestRenderMatch(t *testing.T) {
+	base := lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
+	out := renderMatch("fix-login", "fix", base)
+	if plain := ansi.Strip(out); plain != "fix-login" {
+		t.Errorf("match rendering changed the text: %q", plain)
+	}
+	// The matched part is emphasized with an underline SGR.
+	if !strings.Contains(out, ";4;") {
+		t.Errorf("match must be underlined: %q", out)
+	}
+	// Without a filter or without a hit, the base span renders alone.
+	if out := renderMatch("fix-login", "", base); strings.Contains(out, ";4;") {
+		t.Errorf("no filter must not underline: %q", out)
+	}
+	if out := renderMatch("fix-login", "zzz", base); strings.Contains(out, ";4;") {
+		t.Errorf("no match must not underline: %q", out)
 	}
 }
 

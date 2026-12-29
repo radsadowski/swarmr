@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	"swarmr/internal/manifest"
@@ -44,15 +43,15 @@ func (m Model) renderHelp(height int) string {
 	return clipLines(b.String(), height)
 }
 
-// renderKill renders the kill confirmation dialog.
-func (m Model) renderKill(height int) string {
+// renderKill renders the kill confirmation dialog: a compact
+// floating box; the caller centers it over the body area.
+func (m Model) renderKill(budget int) string {
 	row, ok := m.rowByID(m.killTarget)
 	slug := "session"
 	if ok {
 		slug = row.Manifest.Slug
 	}
 	var b strings.Builder
-	b.WriteString(m.theme.header.Render(fmt.Sprintf("stop %s — choose cleanup", slug)) + "\n\n")
 	for i, c := range killChoices {
 		prefix := "  "
 		style := lipglossPlain
@@ -63,7 +62,8 @@ func (m Model) renderKill(height int) string {
 		b.WriteString(style.Render(prefix+c.label) + "\n")
 	}
 	b.WriteString("\n" + m.theme.dim.Render("the branch is only deleted when git considers it merged"))
-	return clipLines(b.String(), height)
+	content := clipLines(b.String(), maxInt(budget-2, 3))
+	return m.theme.detailBox("stop "+slug+" — choose cleanup", content, 48, 0)
 }
 
 // rowByID finds a row by manifest session id.

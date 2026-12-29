@@ -54,10 +54,9 @@ func (m Model) confirmGC() (tea.Model, tea.Cmd) {
 	})
 }
 
-// renderGC renders the gc item list.
-func (m Model) renderGC(height int) string {
+// renderGC renders the gc item list as a compact floating box.
+func (m Model) renderGC(budget int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.header.Render("gc — stale manifests and orphaned worktrees") + "\n\n")
 	for i, item := range m.gcItems {
 		prefix := "  "
 		style := lipglossPlain
@@ -68,5 +67,6 @@ func (m Model) renderGC(height int) string {
 		b.WriteString(style.Render(prefix+item.Label) + "\n")
 	}
 	b.WriteString("\n" + m.theme.dim.Render("Enter removes the selected item only. Dirty worktrees refuse."))
-	return clipLines(b.String(), height)
+	content := clipLines(b.String(), maxInt(budget-2, 3))
+	return m.theme.detailBox("gc — stale manifests, orphaned worktrees", content, 56, 0)
 }

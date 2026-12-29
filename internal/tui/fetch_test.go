@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"swarmr/internal/config"
 	"swarmr/internal/manifest"
@@ -54,7 +55,7 @@ func TestRenderCreateFormWithRemoteBranches(t *testing.T) {
 	}
 
 	// The footer must show the fetch key.
-	footer := mm.footer()
+	footer := ansi.Strip(mm.footer())
 	if !strings.Contains(footer, "ctrl+r fetch") {
 		t.Errorf("the footer must show the fetch key: %q", footer)
 	}

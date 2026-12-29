@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -512,7 +513,9 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 		t.Fatalf("up on name must wrap to base, field=%d", mm.createField)
 	}
 	// Branches reloaded for repoA: default first, then feature.
-	if len(mm.createBranches) != 2 || mm.createBranches[0] != "main" || mm.createBranches[1] != "feature" {
+	if len(mm.createBranches) != 2 ||
+		mm.createBranches[0].Label() != "main" ||
+		mm.createBranches[1].Label() != "feature" {
 		t.Errorf("branches = %v", mm.createBranches)
 	}
 
@@ -533,7 +536,7 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 	m9, _ := mm.pickerSelect()
 	mm = m9.(Model)
-	if mm.createBranches[mm.createBranchIdx] != "feature" {
+	if mm.createBranches[mm.createBranchIdx].Label() != "feature" {
 		t.Errorf("base choice = %s", mm.createBranchLabel())
 	}
 
@@ -545,7 +548,7 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	}
 	m11, _ := mm.pickerKey(tea.KeyPressMsg{}, "esc")
 	mm = m11.(Model)
-	if mm.pickOpen || mm.createBranches[mm.createBranchIdx] != "feature" {
+	if mm.pickOpen || mm.createBranches[mm.createBranchIdx].Label() != "feature" {
 		t.Errorf("esc must cancel cleanly (open=%v choice=%s)", mm.pickOpen, mm.createBranchLabel())
 	}
 
@@ -624,7 +627,7 @@ func TestCreateFormAttachExistingBranch(t *testing.T) {
 	}
 	m7, _ := mm.pickerSelect()
 	mm = m7.(Model)
-	if mm.createBranches[mm.createBranchIdx] != "feature" {
+	if mm.createBranches[mm.createBranchIdx].Label() != "feature" {
 		t.Fatalf("branch choice = %s, want feature", mm.createBranchLabel())
 	}
 
@@ -659,6 +662,244 @@ func TestCreateFormAttachExistingBranch(t *testing.T) {
 	}
 	if strings.TrimSpace(string(out)) != "feature" {
 		t.Errorf("worktree branch = %s, want feature", out)
+	}
+}
+
+// initRepoWithOrigin creates a temp repo with a bare origin remote and
+// one commit on main. The origin path is returned.
+func initRepoWithOrigin(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o644)
+	git("add", ".")
+	git("commit", "-m", "init")
+	origin := t.TempDir()
+	gitBare := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", origin}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	gitBare("init", "--bare", "-b", "main")
+	git("remote", "add", "origin", origin)
+	git("push", "-q", "origin", "main")
+	return dir, origin
+}
+
+// pushRemoteFeature creates a feature branch on the origin only.
+func pushRemoteFeature(t *testing.T, dir string) {
+	t.Helper()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("checkout", "-q", "-b", "feature")
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("feature\n"), 0o644)
+	git("add", ".")
+	git("commit", "-m", "feature")
+	git("push", "-q", "origin", "feature")
+	git("checkout", "-q", "main")
+	git("branch", "-D", "feature")
+	git("fetch", "-q", "origin")
+}
+
+func TestCreateFormListsRemoteBranches(t *testing.T) {
+	repoA, _ := initRepoWithOrigin(t)
+	pushRemoteFeature(t, repoA)
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoA)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+	if mm.mode != modeCreate {
+		t.Fatalf("n must open the create form, mode=%v", mm.mode)
+	}
+
+	// The list holds the default branch, the other local branches and
+	// the remote branches.
+	var labels []string
+	for _, ref := range mm.createBranches {
+		labels = append(labels, ref.Label())
+	}
+	want := []string{"main", "origin/feature", "origin/main"}
+	if strings.Join(labels, ",") != strings.Join(want, ",") {
+		t.Fatalf("branches = %v, want %v", labels, want)
+	}
+
+	// The picker shows the remote branch. Move to the base field first.
+	for i := 0; i < 4; i++ {
+		m3, _ := mm.createFieldMove(1)
+		mm = m3.(Model)
+	}
+	m3, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
+	mm = m3.(Model)
+	if !mm.pickOpen {
+		t.Fatal("space must open the picker")
+	}
+	var found bool
+	for _, c := range mm.pickChoices {
+		if c == "origin/feature" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the picker must list the remote branch: %v", mm.pickChoices)
+	}
+}
+
+func TestCreateFormPickRemoteBranch(t *testing.T) {
+	repoA, _ := initRepoWithOrigin(t)
+	pushRemoteFeature(t, repoA)
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoA)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+
+	// Move to the base field and open the picker.
+	for i := 0; i < 4; i++ {
+		m3, _ := mm.createFieldMove(1)
+		mm = m3.(Model)
+	}
+	if mm.createField != fieldBase {
+		t.Fatalf("field = %d, want fieldBase", mm.createField)
+	}
+	m4, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
+	mm = m4.(Model)
+	for _, r := range "origin/feat" {
+		m4, _ = mm.pickerKey(tea.KeyPressMsg{}, string(r))
+		mm = m4.(Model)
+	}
+	if len(mm.pickFiltered) != 1 || mm.pickChoices[mm.pickFiltered[0]] != "origin/feature" {
+		t.Fatalf("the remote branch must be found: filtered=%v", mm.pickFiltered)
+	}
+	m5, _ := mm.pickerSelect()
+	mm = m5.(Model)
+	if mm.createBranchLabel() != "origin/feature" {
+		t.Fatalf("branch choice = %s, want origin/feature", mm.createBranchLabel())
+	}
+}
+
+func TestCreateFormFetchReloadsBranches(t *testing.T) {
+	repoA, _ := initRepoWithOrigin(t)
+	pushRemoteFeature(t, repoA)
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoA)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+
+	// Choose the remote branch, then fetch.
+	for i := 0; i < 4; i++ {
+		m3, _ := mm.createFieldMove(1)
+		mm = m3.(Model)
+	}
+	m4, _ := mm.createFormKey(tea.KeyPressMsg{Code: tea.KeySpace}, "space")
+	mm = m4.(Model)
+	for _, r := range "origin/feat" {
+		m4, _ = mm.pickerKey(tea.KeyPressMsg{}, string(r))
+		mm = m4.(Model)
+	}
+	m5, _ := mm.pickerSelect()
+	mm = m5.(Model)
+	if mm.createBranchLabel() != "origin/feature" {
+		t.Fatalf("branch choice = %s", mm.createBranchLabel())
+	}
+
+	// The fetch result reloads the list and keeps the choice.
+	m6, _ := mm.Update(fetchDoneMsg{root: repoA})
+	mm = m6.(Model)
+	if mm.note != "fetched" {
+		t.Errorf("note = %q, want fetched", mm.note)
+	}
+	if mm.createBranchLabel() != "origin/feature" {
+		t.Errorf("the chosen branch must stay chosen: %s", mm.createBranchLabel())
+	}
+	var found bool
+	for _, ref := range mm.createBranches {
+		if ref.Label() == "origin/feature" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the remote branch must be listed: %v", mm.createBranches)
+	}
+}
+
+func TestCreateFormFetchFailure(t *testing.T) {
+	repoA, _ := initRepoWithOrigin(t)
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoA)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+
+	// A failed fetch reports the reason as an error toast.
+	m3, _ := mm.Update(fetchDoneMsg{root: repoA, err: fmt.Errorf("no network")})
+	mm = m3.(Model)
+	if mm.err == nil || !strings.Contains(mm.err.Error(), "no network") {
+		t.Errorf("err = %v, want the failure reason", mm.err)
+	}
+}
+
+func TestCreateFormFetchKey(t *testing.T) {
+	repoA, _ := initRepoWithOrigin(t)
+
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, repoA)
+
+	m2, _ := m.handleKey("n")
+	mm := m2.(Model)
+
+	// The ctrl+r key starts a fetch.
+	m3, cmd := mm.createFormKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}, "ctrl+r")
+	mm = m3.(Model)
+	if cmd == nil {
+		t.Fatal("ctrl+r must start a fetch")
+	}
+	msg, ok := cmd().(fetchDoneMsg)
+	if !ok {
+		t.Fatalf("expected fetchDoneMsg, got %T", msg)
+	}
+	if msg.err != nil {
+		t.Fatalf("fetch failed: %v", msg.err)
+	}
+	if msg.root != repoA {
+		t.Errorf("fetch root = %q, want %q", msg.root, repoA)
 	}
 }
 

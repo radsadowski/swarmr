@@ -12,6 +12,7 @@ import (
 
 	"swarmr/internal/config"
 	"swarmr/internal/gc"
+	"swarmr/internal/gitutil"
 	"swarmr/internal/manifest"
 	"swarmr/internal/prlink"
 	"swarmr/internal/session"
@@ -90,7 +91,9 @@ type Model struct {
 	createField     int
 	createProjects  []string
 	createProjIndex int
-	createBranches  []string
+	// createBranches holds the local and the remote branches the form
+	// offers. The default branch comes first.
+	createBranches  []gitutil.BranchRef
 	createBranchIdx int
 	// createExisting is the branch mode: false cuts a new branch from
 	// the base choice, true attaches to an existing branch.
@@ -457,6 +460,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.note = "created " + msg.mf.Slug
 		return m, refreshCmd(m.deps)
 
+	case fetchDoneMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			m.errAt = time.Now()
+			return m, nil
+		}
+		// The branch list is only refreshed for the project the fetch
+		// ran for. A result for a project the user has left is dropped.
+		if m.mode != modeCreate || msg.root != m.createRoot() {
+			return m, nil
+		}
+		m.loadCreateBranches()
+		if m.pickOpen && m.pickKind == fieldBase {
+			// The picker shows the branches, so its rows must be
+			// rebuilt with the new list.
+			m.pickChoices = m.createBranchLabels()
+			m.recomputeFiltered()
+		}
+		m.note = "fetched"
+		m.noteAt = time.Now()
+		return m, nil
+
 	case reviewDoneMsg:
 		if msg.mf != nil {
 			m.selected = msg.mf.SessionID
@@ -665,9 +690,9 @@ func (m Model) footer() string {
 	switch m.mode {
 	case modeCreate:
 		if m.pickOpen {
-			chips = [][]string{{"↑↓", "choose"}, {"⏎", "pick"}, {"esc", "cancel"}}
+			chips = [][]string{{"↑↓", "choose"}, {"⏎", "pick"}, {"ctrl+r", "fetch"}, {"esc", "cancel"}}
 		} else {
-			chips = [][]string{{"↑↓", "field"}, {"space", "pick"}, {"←→", "mode"}, {"⏎", "create"}, {"esc", "cancel"}}
+			chips = [][]string{{"↑↓", "field"}, {"space", "pick"}, {"←→", "mode"}, {"ctrl+r", "fetch"}, {"⏎", "create"}, {"esc", "cancel"}}
 		}
 	case modePrompt:
 		chips = [][]string{{"⏎", "send"}, {"esc", "cancel"}}

@@ -123,12 +123,12 @@ type CreateOpts struct {
 	Slug string
 	// AgentKind is the agent to launch. Day 1: "kimchi".
 	AgentKind string
-	// Base is the branch to cut the session branch from. Empty means
-	// the repository's default branch.
-	Base string
+	// Base is the branch to cut the session branch from. An empty Base
+	// means the repository's default branch.
+	Base gitutil.BranchRef
 	// ExistingBranch, when set, attaches the session to this branch that
 	// already exists. swarmr cuts no new branch and ignores Base.
-	ExistingBranch string
+	ExistingBranch gitutil.BranchRef
 	// Description is the user-given purpose, stored on the manifest.
 	Description string
 }
@@ -173,38 +173,81 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	// Worktree: reuse when it exists, create when missing.
 	wtPath := m.worktreePath(root, slug)
 	branch := m.branchName(slug)
-	base := ""
-	if o.ExistingBranch != "" {
+	// baseRef is the git commit-ish the session branch is cut from.
+	// baseLabel is the name shown on the manifest and in the detail panel.
+	baseRef := ""
+	baseLabel := ""
+	if o.ExistingBranch.Name != "" {
 		// Attach mode: the session checks out a branch that already
 		// exists. No new branch is cut and no base is recorded.
-		branch = o.ExistingBranch
-		exists, berr := repo.BranchExists(branch)
-		if berr != nil {
-			return nil, berr
-		}
-		if !exists {
-			return nil, fmt.Errorf("branch %q not found in %s", branch, root)
-		}
-	} else {
-		// Resolve the base once: an explicit choice first, then the default.
-		base = o.Base
-		if base != "" {
-			exists, berr := repo.BranchExists(base)
+		attach := o.ExistingBranch
+		if attach.IsRemote() {
+			// The branch lives on a remote. The worktree needs a local
+			// branch, so a local branch that tracks the remote one is
+			// created. An existing local branch is used as it is.
+			exists, berr := repo.BranchExists(attach.Name)
 			if berr != nil {
 				return nil, berr
 			}
 			if !exists {
-				return nil, fmt.Errorf("base branch %q not found in %s", base, root)
+				present, perr := repo.RemoteRefExists(attach)
+				if perr != nil {
+					return nil, perr
+				}
+				if !present {
+					return nil, fmt.Errorf("branch %q not found in %s", attach.Label(), root)
+				}
+				if err := repo.CreateTrackingBranch(attach.Name, attach); err != nil {
+					return nil, fmt.Errorf("create branch %s from %s: %w", attach.Name, attach.Label(), err)
+				}
 			}
+			branch = attach.Name
 		} else {
-			base, err = repo.DefaultBranch()
-			if err != nil {
-				return nil, err
+			branch = attach.Name
+			exists, berr := repo.BranchExists(branch)
+			if berr != nil {
+				return nil, berr
+			}
+			if !exists {
+				return nil, fmt.Errorf("branch %q not found in %s", branch, root)
 			}
 		}
+	} else {
+		// Resolve the base once: an explicit choice first, then the default.
+		chosen := o.Base
+		if chosen.Name == "" {
+			def, derr := repo.DefaultBranchRef()
+			if derr != nil {
+				return nil, derr
+			}
+			chosen = def
+		}
+		if chosen.IsRemote() {
+			// The base lives on a remote. The remote-tracking ref must
+			// exist before the worktree is cut from it.
+			present, perr := repo.RemoteRefExists(chosen)
+			if perr != nil {
+				return nil, perr
+			}
+			if !present {
+				return nil, fmt.Errorf("base branch %q not found in %s", chosen.Label(), root)
+			}
+			baseRef = chosen.Ref()
+		} else {
+			exists, berr := repo.BranchExists(chosen.Name)
+			if berr != nil {
+				return nil, berr
+			}
+			if !exists {
+				return nil, fmt.Errorf("base branch %q not found in %s", chosen.Label(), root)
+			}
+			baseRef = chosen.Name
+		}
+		baseLabel = chosen.Label()
 	}
+	attachMode := o.ExistingBranch.Name != ""
 	if _, err := os.Stat(wtPath); err != nil {
-		if o.ExistingBranch != "" {
+		if attachMode {
 			if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
 				return nil, fmt.Errorf("attach branch %s: %w", branch, err)
 			}
@@ -213,11 +256,11 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 				return nil, fmt.Errorf("reuse branch %s: %w", branch, err)
 			}
 		} else {
-			if err := repo.WorktreeAdd(wtPath, branch, base); err != nil {
+			if err := repo.WorktreeAdd(wtPath, branch, baseRef); err != nil {
 				return nil, fmt.Errorf("create worktree: %w", err)
 			}
 		}
-	} else if o.ExistingBranch != "" {
+	} else if attachMode {
 		// The worktree exists; attach requires it to sit on the branch.
 		wtRepo, rerr := gitutil.Open(wtPath)
 		if rerr != nil {
@@ -248,7 +291,7 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	}
 	mf.Slug = slug
 	mf.Project = manifest.Project{Name: filepath.Base(root), Root: root}
-	mf.Worktree = manifest.Worktree{Path: wtPath, Branch: branch, Base: base}
+	mf.Worktree = manifest.Worktree{Path: wtPath, Branch: branch, Base: baseLabel}
 	mf.Description = o.Description
 	// Keep the stored KimchiSessionID: it is what makes resume possible.
 	mf.Agent.Kind = o.AgentKind

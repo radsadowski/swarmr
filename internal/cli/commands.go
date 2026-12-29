@@ -171,14 +171,33 @@ func newSessionNewCmd() *cobra.Command {
 				return err
 			}
 			mgr := session.New(store, zellij.NewExecDriver(), cfg)
-			mf, err := mgr.Create(session.CreateOpts{
-				Root:           root,
-				Slug:           sessionSlug,
-				AgentKind:      sessionAgent,
-				Base:           sessionBase,
-				ExistingBranch: sessionBranch,
-				Description:    sessionDesc,
-			})
+			// Resolve the branch names so a remote branch such as
+			// origin/feature can be used as a base or an attach target.
+			opts := session.CreateOpts{
+				Root:        root,
+				Slug:        sessionSlug,
+				AgentKind:   sessionAgent,
+				Description: sessionDesc,
+			}
+			repo, err := gitutil.Open(root)
+			if err != nil {
+				return err
+			}
+			if sessionBase != "" {
+				ref, err := repo.ResolveBranch(sessionBase)
+				if err != nil {
+					return err
+				}
+				opts.Base = ref
+			}
+			if sessionBranch != "" {
+				ref, err := repo.ResolveBranch(sessionBranch)
+				if err != nil {
+					return err
+				}
+				opts.ExistingBranch = ref
+			}
+			mf, err := mgr.Create(opts)
 			if err != nil {
 				return err
 			}

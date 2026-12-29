@@ -2,11 +2,15 @@ package gitutil
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 )
 
 // Repo is a git repository rooted at dir. All commands run with -C dir.
@@ -46,6 +50,24 @@ func (r *Repo) git(args ...string) (string, error) {
 	return git(r.dir, args...)
 }
 
+// gitExit runs a git command and returns its exit code. The output is
+// captured so it never reaches the terminal. A command that cannot run
+// returns an error.
+func (r *Repo) gitExit(args ...string) (int, error) {
+	cmd := exec.Command("git", append([]string{"-C", r.dir}, args...)...)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode(), nil
+		}
+		return 0, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return 0, nil
+}
+
 // DefaultBranch returns the branch new session branches cut from.
 // Order: the remote HEAD, then main, then master, then the current branch.
 func (r *Repo) DefaultBranch() (string, error) {
@@ -70,6 +92,30 @@ func (r *Repo) DefaultBranch() (string, error) {
 	return "", fmt.Errorf("cannot determine default branch in %s", r.dir)
 }
 
+// DefaultBranchRef returns the default branch as a branch ref. The
+// branch is local when a local branch with that name exists. The branch
+// is remote when only the remote holds it, which happens when the remote
+// HEAD points at a branch that was never checked out.
+func (r *Repo) DefaultBranchRef() (BranchRef, error) {
+	name, err := r.DefaultBranch()
+	if err != nil {
+		return BranchRef{}, err
+	}
+	if exists, err := r.BranchExists(name); err == nil && exists {
+		return BranchRef{Name: name}, nil
+	}
+	remote, err := r.RemoteBranches()
+	if err != nil {
+		return BranchRef{}, err
+	}
+	for _, ref := range remote {
+		if ref.Name == name {
+			return ref, nil
+		}
+	}
+	return BranchRef{Name: name}, nil
+}
+
 // CurrentBranch returns the checked-out branch of this work tree.
 func (r *Repo) CurrentBranch() (string, error) {
 	out, err := r.git("rev-parse", "--abbrev-ref", "HEAD")
@@ -79,18 +125,63 @@ func (r *Repo) CurrentBranch() (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// BranchExists reports whether a local branch exists.
+// BranchRef names a branch that a session can use. The branch is local
+// when Remote is empty.
+type BranchRef struct {
+	// Name is the branch name without a remote prefix, e.g. "feature".
+	Name string
+	// Remote is the remote that holds the branch, e.g. "origin".
+	Remote string
+}
+
+// Label returns the branch name for a local branch and the remote-prefixed
+// name for a remote branch, e.g. "origin/feature".
+func (b BranchRef) Label() string {
+	if b.Remote == "" {
+		return b.Name
+	}
+	return b.Remote + "/" + b.Name
+}
+
+// Ref returns the full git ref for the branch.
+func (b BranchRef) Ref() string {
+	if b.Remote == "" {
+		return "refs/heads/" + b.Name
+	}
+	return "refs/remotes/" + b.Remote + "/" + b.Name
+}
+
+// IsRemote reports whether the branch lives on a remote.
+func (b BranchRef) IsRemote() bool { return b.Remote != "" }
+
+// BranchExists reports whether a local branch exists. A missing branch
+// is not an error.
 func (r *Repo) BranchExists(name string) (bool, error) {
-	_, err := r.git("rev-parse", "--verify", "--quiet", "refs/heads/"+name)
-	if err == nil {
+	return r.refExists("refs/heads/" + name)
+}
+
+// RemoteRefExists reports whether a remote-tracking branch exists. A
+// missing branch is not an error.
+func (r *Repo) RemoteRefExists(ref BranchRef) (bool, error) {
+	return r.refExists(ref.Ref())
+}
+
+// refExists reports whether a ref exists. `git show-ref --verify --quiet`
+// exits 1 for a missing ref and prints nothing. Any other exit code means
+// the check itself failed.
+func (r *Repo) refExists(ref string) (bool, error) {
+	code, err := r.gitExit("show-ref", "--verify", "--quiet", ref)
+	if err != nil {
+		return false, err
+	}
+	switch code {
+	case 0:
 		return true, nil
+	case 1:
+		return false, nil
+	default:
+		return false, fmt.Errorf("check ref %s in %s: git show-ref exited %d", ref, r.dir, code)
 	}
-	// --verify --quiet exits 1 without stderr for a missing ref; a real
-	// failure prints to stderr. Distinguish by re-running without --quiet.
-	if _, loud := r.git("rev-parse", "--verify", "refs/heads/"+name); loud != nil && strings.Contains(loud.Error(), "fatal:") && !strings.Contains(loud.Error(), "needed a single revision") {
-		return false, loud
-	}
-	return false, nil
 }
 
 // Branches returns the local branch names, sorted.
@@ -108,9 +199,136 @@ func (r *Repo) Branches() ([]string, error) {
 	return names, nil
 }
 
+// RemoteBranches returns the remote-tracking branches, sorted by label.
+// The remote symbolic refs, such as origin/HEAD, are not branches and
+// are left out.
+//
+// The remotes are listed first and each one is then queried on its own.
+// A remote name can contain a slash, for example team/one. A single
+// query over all remote refs cannot tell that remote from the remote
+// named team.
+func (r *Repo) RemoteBranches() ([]BranchRef, error) {
+	out, err := r.git("remote")
+	if err != nil {
+		return nil, err
+	}
+	var refs []BranchRef
+	for _, remote := range strings.Split(out, "\n") {
+		remote = strings.TrimSpace(remote)
+		if remote == "" {
+			continue
+		}
+		list, err := r.git("for-each-ref", "refs/remotes/"+remote, "--format=%(refname)%09%(symref)")
+		if err != nil {
+			return nil, err
+		}
+		prefix := "refs/remotes/" + remote + "/"
+		for _, line := range strings.Split(list, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			ref, symref, _ := strings.Cut(line, "\t")
+			if symref != "" {
+				// A symbolic ref, such as origin/HEAD.
+				continue
+			}
+			name := strings.TrimPrefix(ref, prefix)
+			if name == "" || name == ref {
+				continue
+			}
+			refs = append(refs, BranchRef{Name: name, Remote: remote})
+		}
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Label() < refs[j].Label() })
+	return refs, nil
+}
+
+// ResolveBranch finds the branch a name refers to. The name can be a
+// local branch, a remote label such as origin/feature, or a plain branch
+// name that one remote holds.
+//
+// A local branch wins over a remote branch with the same name. A plain
+// name that several remotes hold is an error, because the choice would
+// be a guess.
+func (r *Repo) ResolveBranch(name string) (BranchRef, error) {
+	if name == "" {
+		return BranchRef{}, fmt.Errorf("no branch name given")
+	}
+	if exists, err := r.BranchExists(name); err == nil && exists {
+		return BranchRef{Name: name}, nil
+	}
+	remote, err := r.RemoteBranches()
+	if err != nil {
+		return BranchRef{}, err
+	}
+	for _, ref := range remote {
+		if ref.Label() == name {
+			return ref, nil
+		}
+	}
+	if strings.Contains(name, "/") {
+		return BranchRef{}, fmt.Errorf("branch %q not found in %s", name, r.dir)
+	}
+	var matches []BranchRef
+	for _, ref := range remote {
+		if ref.Name == name {
+			matches = append(matches, ref)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return BranchRef{}, fmt.Errorf("branch %q not found in %s", name, r.dir)
+	case 1:
+		return matches[0], nil
+	default:
+		labels := make([]string, 0, len(matches))
+		for _, m := range matches {
+			labels = append(labels, m.Label())
+		}
+		return BranchRef{}, fmt.Errorf("branch %q is on several remotes: %s", name, strings.Join(labels, ", "))
+	}
+}
+
+// CreateTrackingBranch creates a local branch that tracks a remote
+// branch. The local branch gets the remote branch as its upstream.
+func (r *Repo) CreateTrackingBranch(name string, remote BranchRef) error {
+	_, err := r.git("branch", "--track", name, remote.Ref())
+	return err
+}
+
+// fetchTimeout is how long a fetch may run before it is stopped.
+const fetchTimeout = 30 * time.Second
+
+// Fetch updates the remote-tracking refs of every remote. The fetch
+// stops after fetchTimeout. The fetch never asks for credentials, so it
+// cannot block a terminal that no user can answer.
+func (r *Repo) Fetch() error {
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", r.dir, "fetch", "--prune", "--all")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("fetch timed out after %s", fetchTimeout)
+		}
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("git fetch: %s", msg)
+	}
+	return nil
+}
+
 // WorktreeAdd creates a worktree at path on a new branch cut from base.
+// The new branch gets no upstream, so a push from the worktree cannot
+// reach the branch that it was cut from.
 func (r *Repo) WorktreeAdd(path, branch, base string) error {
-	_, err := r.git("worktree", "add", "-b", branch, path, base)
+	_, err := r.git("worktree", "add", "--no-track", "-b", branch, path, base)
 	return err
 }
 

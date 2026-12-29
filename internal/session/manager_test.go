@@ -358,7 +358,7 @@ func TestCreateWithBaseAndDescription(t *testing.T) {
 	mgr, _, _ := newTestManager(t)
 	gitRun("branch", "feature", "main")
 
-	mf, err := mgr.Create(CreateOpts{Root: root, Slug: "s1", Base: "feature", Description: "fix the login flow"})
+	mf, err := mgr.Create(CreateOpts{Root: root, Slug: "s1", Base: gitutil.BranchRef{Name: "feature"}, Description: "fix the login flow"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestCreateWithBaseAndDescription(t *testing.T) {
 	}
 
 	// Unknown base must fail without creating anything.
-	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s2", Base: "nope"}); err == nil {
+	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s2", Base: gitutil.BranchRef{Name: "nope"}}); err == nil {
 		t.Error("unknown base must fail")
 	}
 }
@@ -396,7 +396,7 @@ func TestCreateAttachExistingBranch(t *testing.T) {
 	mgr, _, _ := newTestManager(t)
 	gitRun("branch", "feature", "main")
 
-	mf, err := mgr.Create(CreateOpts{Root: root, Slug: "s1", ExistingBranch: "feature"})
+	mf, err := mgr.Create(CreateOpts{Root: root, Slug: "s1", ExistingBranch: gitutil.BranchRef{Name: "feature"}})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -416,13 +416,179 @@ func TestCreateAttachExistingBranch(t *testing.T) {
 	}
 
 	// Unknown branch must fail.
-	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s2", ExistingBranch: "nope"}); err == nil {
+	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s2", ExistingBranch: gitutil.BranchRef{Name: "nope"}}); err == nil {
 		t.Error("unknown branch must fail")
 	}
 	// The branch the main checkout uses must fail: git refuses to check
 	// it out in a second work tree.
-	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s3", ExistingBranch: "main"}); err == nil {
+	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s3", ExistingBranch: gitutil.BranchRef{Name: "main"}}); err == nil {
 		t.Error("attach to the main checkout's branch must fail")
+	}
+}
+
+// initRepoWithOrigin creates a temp repo with a bare origin remote and
+// one commit on main. The origin path is returned.
+func initRepoWithOrigin(t *testing.T) (string, string) {
+	t.Helper()
+	root := initRepo(t)
+	origin := t.TempDir()
+	gitRunAt(t, origin, "init", "--bare", "-b", "main")
+	gitRunAt(t, root, "remote", "add", "origin", origin)
+	gitRunAt(t, root, "push", "-q", "origin", "main")
+	return root, origin
+}
+
+// gitRunAt runs a git command in a directory and fails the test when
+// the command fails.
+func gitRunAt(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := execGit(dir, args)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+// pushRemoteFeature creates a feature branch on the origin only. The
+// local checkout keeps no feature branch.
+func pushRemoteFeature(t *testing.T, root string) {
+	t.Helper()
+	gitRunAt(t, root, "checkout", "-q", "-b", "feature")
+	os.WriteFile(filepath.Join(root, "b.txt"), []byte("feature\n"), 0o644)
+	gitRunAt(t, root, "add", ".")
+	gitRunAt(t, root, "commit", "-m", "feature")
+	gitRunAt(t, root, "push", "-q", "origin", "feature")
+	gitRunAt(t, root, "checkout", "-q", "main")
+	gitRunAt(t, root, "branch", "-D", "feature")
+	gitRunAt(t, root, "fetch", "-q", "origin")
+}
+
+func TestCreateFromRemoteBase(t *testing.T) {
+	root, _ := initRepoWithOrigin(t)
+	pushRemoteFeature(t, root)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+
+	mf, err := mgr.Create(CreateOpts{
+		Root: root,
+		Slug: "s1",
+		Base: gitutil.BranchRef{Name: "feature", Remote: "origin"},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if mf.Worktree.Branch != "swarmr/s1" {
+		t.Errorf("Branch = %q, want swarmr/s1", mf.Worktree.Branch)
+	}
+	if mf.Worktree.Base != "origin/feature" {
+		t.Errorf("Base = %q, want origin/feature", mf.Worktree.Base)
+	}
+	// The worktree must sit on the session branch.
+	out, err := execGit(mf.Worktree.Path, []string{"rev-parse", "--abbrev-ref", "HEAD"}).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "swarmr/s1" {
+		t.Errorf("worktree branch = %s", out)
+	}
+	// The session branch must not track the remote branch, so a push
+	// from the worktree cannot reach it.
+	if cmd := execGit(mf.Worktree.Path, []string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"}); cmd != nil {
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("the session branch must have no upstream: %s", out)
+		}
+	}
+}
+
+func TestCreateAttachRemoteBranch(t *testing.T) {
+	root, _ := initRepoWithOrigin(t)
+	pushRemoteFeature(t, root)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+
+	mf, err := mgr.Create(CreateOpts{
+		Root:           root,
+		Slug:           "s1",
+		ExistingBranch: gitutil.BranchRef{Name: "feature", Remote: "origin"},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if mf.Worktree.Branch != "feature" {
+		t.Errorf("Branch = %q, want feature", mf.Worktree.Branch)
+	}
+	if mf.Worktree.Base != "" {
+		t.Errorf("Base = %q, want empty for an attached branch", mf.Worktree.Base)
+	}
+	// The local branch must track the remote branch.
+	out, err := execGit(root, []string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "feature@{upstream}"}).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "origin/feature" {
+		t.Errorf("upstream = %s, want origin/feature", out)
+	}
+	// The worktree must sit on the attached branch.
+	out, err = execGit(mf.Worktree.Path, []string{"rev-parse", "--abbrev-ref", "HEAD"}).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "feature" {
+		t.Errorf("worktree branch = %s, want feature", out)
+	}
+}
+
+func TestCreateAttachRemoteBranchLocalExists(t *testing.T) {
+	root, _ := initRepoWithOrigin(t)
+	pushRemoteFeature(t, root)
+	// A local branch with the same name already exists. It must be
+	// used as it is, and no tracking branch may be created.
+	gitRunAt(t, root, "branch", "feature", "main")
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+
+	mf, err := mgr.Create(CreateOpts{
+		Root:           root,
+		Slug:           "s1",
+		ExistingBranch: gitutil.BranchRef{Name: "feature", Remote: "origin"},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if mf.Worktree.Branch != "feature" {
+		t.Errorf("Branch = %q, want feature", mf.Worktree.Branch)
+	}
+	// The local branch keeps its old base, so it has no upstream.
+	if cmd := execGit(root, []string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "feature@{upstream}"}); cmd != nil {
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("the existing local branch must keep no upstream: %s", out)
+		}
+	}
+}
+
+func TestCreateRemoteBaseMissing(t *testing.T) {
+	root, _ := initRepoWithOrigin(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+
+	// The remote branch does not exist, so the session must fail.
+	_, err := mgr.Create(CreateOpts{
+		Root: root,
+		Slug: "s1",
+		Base: gitutil.BranchRef{Name: "nope", Remote: "origin"},
+	})
+	if err == nil {
+		t.Error("a missing remote base must fail")
+	}
+	// The same applies to an attach target.
+	_, err = mgr.Create(CreateOpts{
+		Root:           root,
+		Slug:           "s2",
+		ExistingBranch: gitutil.BranchRef{Name: "nope", Remote: "origin"},
+	})
+	if err == nil {
+		t.Error("a missing remote branch must fail")
 	}
 }
 

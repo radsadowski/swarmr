@@ -78,9 +78,12 @@ type Manifest struct {
 	SessionID string `json:"session_id"`
 	Slug      string `json:"slug"`
 	// Description is the user-given purpose of the session. Free text.
-	Description string   `json:"description,omitempty"`
-	Project     Project  `json:"project"`
-	Worktree    Worktree `json:"worktree"`
+	Description string `json:"description,omitempty"`
+	// ReviewOfSessionID links a review child to its source swarmr session.
+	// Review children share the source worktree and never own its cleanup.
+	ReviewOfSessionID string   `json:"review_of_session_id,omitempty"`
+	Project           Project  `json:"project"`
+	Worktree          Worktree `json:"worktree"`
 	// PullRequestURL is the last remote PR link known for the session
 	// branch. The dashboard records it when gh reports an open PR and
 	// keeps it until another PR replaces it, so the association with

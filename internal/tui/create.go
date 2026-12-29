@@ -22,6 +22,7 @@ const (
 	modeFilter
 	modeInspect
 	modeNotice
+	modeReview
 )
 
 // create-form field indexes.

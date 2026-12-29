@@ -1,16 +1,19 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"swarmr/internal/config"
 	"swarmr/internal/gitutil"
+	"swarmr/internal/kimchi"
 	"swarmr/internal/manifest"
 	"swarmr/internal/zellij"
 )
@@ -34,15 +37,24 @@ const (
 
 // Manager creates, lists, and closes agent sessions.
 type Manager struct {
-	store    *manifest.Store
-	driver   zellij.Driver
-	cfg      config.Config
-	lookPath func(string) (string, error)
-	exePath  func() (string, error)
+	store        *manifest.Store
+	driver       zellij.Driver
+	cfg          config.Config
+	lookPath     func(string) (string, error)
+	exePath      func() (string, error)
+	reviewForker ReviewForker
+	reviewMu     sync.Mutex
 }
 
 func New(store *manifest.Store, driver zellij.Driver, cfg config.Config) *Manager {
-	return &Manager{store: store, driver: driver, cfg: cfg, lookPath: exec.LookPath, exePath: os.Executable}
+	return &Manager{
+		store:        store,
+		driver:       driver,
+		cfg:          cfg,
+		lookPath:     exec.LookPath,
+		exePath:      os.Executable,
+		reviewForker: ReviewForkFunc(kimchi.Fork),
+	}
 }
 
 // SetLookPath overrides PATH lookups. For tests.
@@ -54,6 +66,11 @@ func (m *Manager) SetLookPath(fn func(string) (string, error)) {
 // For tests.
 func (m *Manager) SetExePath(fn func() (string, error)) {
 	m.exePath = fn
+}
+
+// SetReviewForker overrides the Kimchi conversation fork integration. For tests.
+func (m *Manager) SetReviewForker(forker ReviewForker) {
+	m.reviewForker = forker
 }
 
 // tabCmd builds the command the new tab runs: this exact binary running
@@ -301,14 +318,16 @@ func (m *Manager) List() ([]manifest.Manifest, error) {
 // Stop closes the agent's pane (or tab) without any cleanup. The manifest
 // stays on disk marked dead until gc or a close dialog handles it.
 func (m *Manager) Stop(mf *manifest.Manifest) error {
+	m.reviewMu.Lock()
+	defer m.reviewMu.Unlock()
 	err := m.closePanes(mf)
 	mf.MarkState(manifest.StateDead, "stopped", time.Now().UTC())
-	if serr := m.store.Save(mf); serr != nil {
-		if err == nil {
-			err = serr
-		}
+	saveErr := m.store.Save(mf)
+	reservation, reservationErr := m.reviewReservationByReviewID(mf.SessionID)
+	if reservationErr == nil && reservation != nil {
+		reservationErr = m.store.DeleteReviewReservation(*reservation)
 	}
-	return err
+	return errors.Join(err, saveErr, reservationErr)
 }
 
 func (m *Manager) closePanes(mf *manifest.Manifest) error {
@@ -324,12 +343,55 @@ func (m *Manager) closePanes(mf *manifest.Manifest) error {
 
 // Close stops the session and applies the chosen cleanup action.
 func (m *Manager) Close(mf *manifest.Manifest, action CleanupAction) error {
+	m.reviewMu.Lock()
+	defer m.reviewMu.Unlock()
+	childReservation, err := m.reviewReservationByReviewID(mf.SessionID)
+	if err != nil {
+		return fmt.Errorf("check review ownership before close: %w", err)
+	}
+	if mf.ReviewOfSessionID == "" {
+		all, err := m.store.List()
+		if err != nil {
+			return fmt.Errorf("check open reviews before close: %w", err)
+		}
+		for i := range all {
+			if all[i].ReviewOfSessionID == mf.SessionID && all[i].Status.State != manifest.StateDead {
+				return fmt.Errorf("close review %q before closing source session %q", all[i].Slug, mf.Slug)
+			}
+		}
+		if childReservation == nil {
+			sourceReservation, err := m.store.ReviewReservation(mf.ProjectKey(), mf.SessionID)
+			if err == nil {
+				active, activeErr := m.store.ReviewReservationActive(sourceReservation, time.Now())
+				if activeErr != nil {
+					return fmt.Errorf("check review reservation before close: %w", activeErr)
+				}
+				if active {
+					return fmt.Errorf("close review %q before closing source session %q", sourceReservation.ReviewSlug, mf.Slug)
+				}
+				if err := m.store.DeleteReviewReservation(sourceReservation); err != nil {
+					return fmt.Errorf("release stale review reservation: %w", err)
+				}
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("load review reservation before close: %w", err)
+			}
+		}
+	}
 	if err := m.closePanes(mf); err != nil {
 		return fmt.Errorf("close panes: %w", err)
 	}
 	mf.MarkState(manifest.StateDead, "closed", time.Now().UTC())
 	if err := m.store.Save(mf); err != nil {
 		return err
+	}
+	if mf.ReviewOfSessionID != "" || childReservation != nil {
+		// A review child never owns its shared worktree or branch.
+		if childReservation != nil {
+			if err := m.store.DeleteReviewReservation(*childReservation); err != nil {
+				return fmt.Errorf("release review reservation: %w", err)
+			}
+		}
+		return nil
 	}
 	repo, err := gitutil.Open(mf.Project.Root)
 	if err != nil {

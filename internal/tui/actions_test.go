@@ -162,6 +162,81 @@ func TestSendPromptGuardRefuses(t *testing.T) {
 	_ = m3
 }
 
+func TestSourcePromptBlockedUntilReviewDead(t *testing.T) {
+	store := manifest.NewStoreAt(t.TempDir())
+	wt := "/wt/fix-login"
+	source := row("s1", "p", "fix-login", "z", "terminal_7", 3)
+	source.Worktree.Path = wt
+	source.Status.State = manifest.StateWaiting
+	child := row("r1", "p", "fix-login-review", "z", "terminal_8", 4)
+	child.Worktree = source.Worktree
+	child.ReviewOfSessionID = source.SessionID
+	child.Status.State = manifest.StateWaiting
+	for _, mf := range []*manifest.Manifest{&source, &child} {
+		if err := store.Save(mf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{
+		"z": {paneWithCwd(7, 3, wt), paneWithCwd(8, 4, wt)},
+	}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, "")
+	m.rows, _ = Reconcile(store, drv)
+	m.selected = source.SessionID
+
+	m2, startCmd := m.handleKey("s")
+	mm := m2.(Model)
+	if mm.mode != modeList || startCmd == nil {
+		t.Fatalf("blocked start mode=%v cmd=%v", mm.mode, startCmd)
+	}
+	startMsg := startCmd().(actionMsg)
+	if !strings.Contains(startMsg.note, child.Slug) {
+		t.Errorf("blocked prompt note = %q", startMsg.note)
+	}
+	if len(drv.writes) != 0 {
+		t.Fatalf("prompt written during review: %+v", drv.writes)
+	}
+
+	// Submit directly to cover a review that starts while the form is open.
+	mm = m
+	mm.mode = modePrompt
+	mm.promptInput.SetValue("change files")
+	_, submitCmd := mm.submitPrompt()
+	if submitCmd == nil {
+		t.Fatal("blocked submit must return a command")
+	}
+	msg := submitCmd().(actionMsg)
+	if msg.err == nil || !strings.Contains(msg.err.Error(), child.Slug) {
+		t.Fatalf("blocked submit = %+v", msg)
+	}
+	if len(drv.writes) != 0 || len(drv.keysSent) != 0 {
+		t.Fatalf("blocked submit had side effects: %+v %+v", drv.writes, drv.keysSent)
+	}
+
+	child.MarkState(manifest.StateDead, "closed", time.Now())
+	if err := store.Save(&child); err != nil {
+		t.Fatal(err)
+	}
+	drv.panes["z"] = []zellij.Pane{paneWithCwd(7, 3, wt)}
+	m.rows, _ = Reconcile(store, drv)
+	m.selected = source.SessionID
+	m2, _ = m.handleKey("s")
+	mm = m2.(Model)
+	if mm.mode != modePrompt {
+		t.Fatalf("dead review must unblock prompt, mode=%v", mm.mode)
+	}
+	mm.promptInput.SetValue("continue source work")
+	_, submitCmd = mm.submitPrompt()
+	msg = submitCmd().(actionMsg)
+	if msg.err != nil {
+		t.Fatalf("prompt after review closed: %v", msg.err)
+	}
+	if len(drv.writes) != 1 || len(drv.keysSent) != 1 {
+		t.Errorf("unblocked prompt effects: %+v %+v", drv.writes, drv.keysSent)
+	}
+}
+
 func TestKillDialog(t *testing.T) {
 	root := initRepoDir(t)
 	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")

@@ -62,6 +62,7 @@ func TestAtomicWrite(t *testing.T) {
 	// Concurrent readers must never observe a partial file: every read
 	// either fails (file not there yet) or parses cleanly.
 	var wg sync.WaitGroup
+	var writeMu sync.Mutex
 	errs := make(chan error, 8)
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -80,9 +81,13 @@ func TestAtomicWrite(t *testing.T) {
 					errs <- err
 					return
 				}
-				// Save again to churn the file under readers.
+				// Save again to churn the file under readers. Save stamps
+				// UpdatedAt on m, so its writers need their own exclusion.
 				if j%10 == 0 {
-					if err := s.Save(m); err != nil {
+					writeMu.Lock()
+					err := s.Save(m)
+					writeMu.Unlock()
+					if err != nil {
 						errs <- err
 						return
 					}
@@ -120,6 +125,47 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if !got.UpdatedAt.Equal(m.UpdatedAt) {
 		t.Errorf("UpdatedAt drifted: %v vs %v", got.UpdatedAt, m.UpdatedAt)
+	}
+}
+
+func TestReviewLinkRoundTripAndBackwardCompatibility(t *testing.T) {
+	s := NewStoreAt(t.TempDir())
+	m := testManifest(t, "review-1")
+	m.ReviewOfSessionID = "source-1"
+	if err := s.Save(m); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load(m.ProjectKey(), m.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReviewOfSessionID != "source-1" {
+		t.Fatalf("review link = %q", got.ReviewOfSessionID)
+	}
+
+	path := s.sessionPath(m.ProjectKey(), m.SessionID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older map[string]any
+	if err := json.Unmarshal(data, &older); err != nil {
+		t.Fatal(err)
+	}
+	delete(older, "review_of_session_id")
+	data, err = json.Marshal(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Load(m.ProjectKey(), m.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReviewOfSessionID != "" {
+		t.Fatalf("older manifest review link = %q", got.ReviewOfSessionID)
 	}
 }
 

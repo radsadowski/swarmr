@@ -1,6 +1,8 @@
 package session
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -421,5 +423,86 @@ func TestCreateAttachExistingBranch(t *testing.T) {
 	// it out in a second work tree.
 	if _, err := mgr.Create(CreateOpts{Root: root, Slug: "s3", ExistingBranch: "main"}); err == nil {
 		t.Error("attach to the main checkout's branch must fail")
+	}
+}
+
+func TestCloseReviewNeverCleansSharedGit(t *testing.T) {
+	for _, action := range []CleanupAction{CleanupRemoveWorktree, CleanupKeepWorktree, CleanupKeepDeleteBranch, CleanupDeleteRemoteBranch} {
+		t.Run(fmt.Sprintf("action-%d", action), func(t *testing.T) {
+			mgr, store, driver, source := setupReviewSource(t, manifest.StateWaiting)
+			mgr.SetReviewForker(&fakeReviewForker{})
+			child, err := mgr.StartReview(context.Background(), source.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := mgr.Close(child, action); err != nil {
+				t.Fatalf("Close(review): %v", err)
+			}
+			if _, err := os.Stat(source.Worktree.Path); err != nil {
+				t.Errorf("shared worktree was removed: %v", err)
+			}
+			repo, err := gitutil.Open(source.Project.Root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exists, err := repo.BranchExists(source.Worktree.Branch); err != nil || !exists {
+				t.Errorf("shared branch check = %v, %v", exists, err)
+			}
+			if !containsInt(driver.closedTabs, child.Zellij.TabID) {
+				t.Errorf("review tab was not closed: %+v", driver.closedTabs)
+			}
+			saved, err := store.Load(child.ProjectKey(), child.SessionID)
+			if err != nil || saved.Status.State != manifest.StateDead {
+				t.Errorf("closed review = %+v, %v", saved, err)
+			}
+		})
+	}
+}
+
+func TestCloseReviewAfterLegacyLinkLossPreservesSharedGit(t *testing.T) {
+	mgr, store, _, source := setupReviewSource(t, manifest.StateWaiting)
+	mgr.SetReviewForker(&fakeReviewForker{})
+	child, err := mgr.StartReview(context.Background(), source.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.ReviewOfSessionID = ""
+	if err := store.Save(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Close(child, CleanupRemoveWorktree); err != nil {
+		t.Fatalf("Close after legacy field loss: %v", err)
+	}
+	if _, err := os.Stat(source.Worktree.Path); err != nil {
+		t.Errorf("shared worktree was removed after legacy field loss: %v", err)
+	}
+}
+
+func TestCloseSourceRequiresReviewClosed(t *testing.T) {
+	mgr, store, driver, source := setupReviewSource(t, manifest.StateWaiting)
+	source.Zellij.PaneID = "terminal_7"
+	if err := store.Save(source); err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetReviewForker(&fakeReviewForker{})
+	child, err := mgr.StartReview(context.Background(), source.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = mgr.Close(source, CleanupRemoveWorktree)
+	if err == nil || !strings.Contains(err.Error(), child.Slug) {
+		t.Fatalf("protected source close error = %v", err)
+	}
+	if len(driver.closedPanes) != 0 || len(driver.closedTabs) != 0 {
+		t.Errorf("protected close had pane effects: %+v %+v", driver.closedPanes, driver.closedTabs)
+	}
+	if _, statErr := os.Stat(source.Worktree.Path); statErr != nil {
+		t.Errorf("worktree changed after refused close: %v", statErr)
+	}
+	if err := mgr.Close(child, CleanupDeleteRemoteBranch); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Close(source, CleanupKeepWorktree); err != nil {
+		t.Fatalf("source close after review: %v", err)
 	}
 }

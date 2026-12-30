@@ -400,6 +400,14 @@ func (r *Repo) DeleteBranch(name string) error {
 	return err
 }
 
+// DeleteBranchForce deletes a local branch even when git considers it
+// unmerged. Use it only for branches this process just created, where
+// no commit of their own can be lost.
+func (r *Repo) DeleteBranchForce(name string) error {
+	_, err := r.git("branch", "-D", name)
+	return err
+}
+
 // RemoteBranchExists reports whether name exists on the remote.
 func (r *Repo) RemoteBranchExists(remote, name string) (bool, error) {
 	out, err := r.git("ls-remote", "--heads", remote, name)

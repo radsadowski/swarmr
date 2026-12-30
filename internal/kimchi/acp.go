@@ -124,6 +124,16 @@ func Fork(ctx context.Context, sourceKimchiID, worktree string) (string, error) 
 	}
 	defer conn.close()
 
+	// A blocked stdout read cannot observe ctx. Kill the agent process
+	// when ctx ends, so a stuck handshake returns as an error instead of
+	// hanging forever.
+	stop := context.AfterFunc(ctx, func() {
+		if conn.cmd.Process != nil {
+			_ = conn.cmd.Process.Kill()
+		}
+	})
+	defer stop()
+
 	var initialized initializeResult
 	err = conn.call(ctx, 1, "initialize", initializeParams{
 		ProtocolVersion: acpProtocolVersion,

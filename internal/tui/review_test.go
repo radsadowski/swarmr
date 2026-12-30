@@ -229,8 +229,12 @@ func TestReviewCommandEndToEnd(t *testing.T) {
 
 	updated, refresh := m.Update(result)
 	m = updated.(Model)
+	m.widthC = 80
 	if refresh == nil {
 		t.Fatal("review completion must refresh the main list")
+	}
+	if got := m.toastLine(); !strings.Contains(got, "review started") {
+		t.Errorf("review success toast did not render: %q", got)
 	}
 	refreshed, _ := m.Update(refresh())
 	m = refreshed.(Model)

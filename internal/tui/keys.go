@@ -34,6 +34,8 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 		return m.startCreate()
 	case "r":
 		return m.startReviewChooser()
+	case "b":
+		return m.startBranchChooser()
 	case "s":
 		return m.startPrompt()
 	case "x":

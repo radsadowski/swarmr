@@ -114,6 +114,11 @@ type Model struct {
 	reviewRows  []Row
 	reviewIndex int
 
+	branchRows      []Row
+	branchIndex     int
+	branchStage     int // 0 picks the source, 1 names the child
+	branchSlugInput textinput.Model
+
 	inspectTarget string
 	inspectScreen string
 	inspectOffset int
@@ -153,6 +158,7 @@ func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg 
 		createDescInput: newInput("what is this session for?"),
 		promptInput:     newInput("prompt to send to the agent, Enter to send"),
 		filterInput:     newInput("filter by slug or project"),
+		branchSlugInput: newInput("new session name, Enter to branch"),
 	}
 }
 
@@ -488,10 +494,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.err = msg.err
+			m.errAt = time.Now()
 			m.note = ""
 		} else {
 			m.err = nil
 			m.note = "review started " + msg.mf.Slug
+			m.noteAt = time.Now()
+		}
+		return m, refreshCmd(m.deps)
+
+	case branchDoneMsg:
+		if msg.mf != nil {
+			m.selected = msg.mf.SessionID
+		}
+		if msg.err != nil {
+			m.err = msg.err
+			m.errAt = time.Now()
+			m.note = ""
+		} else {
+			m.err = nil
+			m.note = "branched " + msg.mf.Slug
+			m.noteAt = time.Now()
 		}
 		return m, refreshCmd(m.deps)
 
@@ -586,6 +609,21 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modeReview:
 		return m.reviewKey(key)
 
+	case modeBranch:
+		if m.branchStage == 1 {
+			switch key {
+			case "enter":
+				return m.submitBranch()
+			case "esc":
+				m.branchStage = 0
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.branchSlugInput, cmd = m.branchSlugInput.Update(msg)
+			return m, cmd
+		}
+		return m.branchKey(key)
+
 	case modeInspect:
 		switch key {
 		case "j", "down":
@@ -627,6 +665,8 @@ func (m Model) View() tea.View {
 		body = m.overlay(m.renderGC(bodyHeight), bodyHeight)
 	case modeReview:
 		body = m.overlay(m.renderReview(bodyHeight), bodyHeight)
+	case modeBranch:
+		body = m.overlay(m.renderBranch(bodyHeight), bodyHeight)
 	case modeHelp:
 		body = m.renderHelp(bodyHeight)
 	case modeNotice:
@@ -662,6 +702,8 @@ func (m Model) View() tea.View {
 		v.Cursor = m.createInput.Cursor()
 	case m.mode == modeCreate && m.createField == fieldDesc:
 		v.Cursor = m.createDescInput.Cursor()
+	case m.mode == modeBranch && m.branchStage == 1:
+		v.Cursor = m.branchSlugInput.Cursor()
 	case m.mode == modePrompt:
 		v.Cursor = m.promptInput.Cursor()
 	case m.mode == modeFilter:
@@ -704,6 +746,12 @@ func (m Model) footer() string {
 		chips = [][]string{{"↑↓", "select"}, {"⏎", "remove"}, {"esc", "cancel"}}
 	case modeReview:
 		chips = [][]string{{"↑↓", "source"}, {"⏎", "start"}, {"esc", "cancel"}}
+	case modeBranch:
+		if m.branchStage == 1 {
+			chips = [][]string{{"⏎", "branch"}, {"esc", "back"}}
+		} else {
+			chips = [][]string{{"↑↓", "source"}, {"⏎", "name"}, {"esc", "cancel"}}
+		}
 	case modeHelp:
 		chips = [][]string{{"any", "key closes help"}}
 	case modeNotice:
@@ -711,7 +759,7 @@ func (m Model) footer() string {
 	case modeInspect:
 		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"esc", "back"}}
 	default:
-		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"?", "help"}, {"q", "quit"}}
+		chips = [][]string{{"n", "new"}, {"r", "review"}, {"b", "branch"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"?", "help"}, {"q", "quit"}}
 	}
 	var b strings.Builder
 	for i, c := range chips {

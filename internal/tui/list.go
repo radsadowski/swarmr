@@ -130,7 +130,14 @@ func (m Model) renderRow(row Row, selected bool, width int) string {
 		g = Glyphs[manifest.StateUnknown]
 	}
 
-	slug := pad(truncate(mf.Slug, slugW), slugW)
+	// A fork of another session carries the fork glyph after its name.
+	// The slug gives up two cells first, so the glyph stays visible even
+	// at the truncation limit.
+	slugText := truncate(mf.Slug, maxInt(slugW-2, 1))
+	if mf.BranchedFromSessionID != "" {
+		slugText += " ⎇"
+	}
+	slug := pad(slugText, slugW)
 	line := glyphStyle.Render(g+" ") +
 		renderMatch(slug, m.filter, slugStyle) + slugStyle.Render(" ") +
 		t.statePill(st) +

@@ -10,6 +10,7 @@ Manage AI coding agent sessions in zellij tabs.
 - The agent reports hook events. `swarmr` turns them into live status states.
 - Bare `swarmr` inside zellij opens a floating dashboard. The dashboard lists every session on this machine, across all projects.
 - Inside zellij, press `Alt m` to open the dashboard in a floating pane.
+- Press `b` in the dashboard to branch a session. The dialog pre-fills a free name; edit it before you confirm. swarmr forks the Kimchi conversation, cuts a new worktree and branch from the source branch, and opens a tab that resumes the forked conversation. The fork holds the conversation up to the last persisted turn. Uncommitted changes stay in the source worktree. Forked sessions carry a `⎇` marker in the session list, and the detail panel names the session they forked from.
 - Kimchi is the day-1 agent. The hook integration writes Claude-format hooks. When Claude Code shares the same settings file, run `swarmr init --minimal`.
 
 ## ✅ Prerequisites

@@ -131,10 +131,10 @@ func (m *Manager) StartReview(ctx context.Context, sourceSessionID string) (*man
 	child.Zellij.Session = os.Getenv("ZELLIJ_SESSION_NAME")
 	tabCmd, err := m.tabCmd(child.SessionID)
 	if err != nil {
-		return nil, reviewForkPreservedError("build review tab command", err, childKimchiID)
+		return nil, forkPreservedError("build review tab command", err, childKimchiID)
 	}
 	if err := m.store.Save(child); err != nil {
-		return nil, reviewForkPreservedError("save review manifest", err, childKimchiID)
+		return nil, forkPreservedError("save review manifest", err, childKimchiID)
 	}
 
 	tabID, err := m.driver.NewTab(zellij.NewTabOpts{
@@ -146,9 +146,9 @@ func (m *Manager) StartReview(ctx context.Context, sourceSessionID string) (*man
 	if err != nil {
 		cleanupErr := m.store.Delete(child.ProjectKey(), child.SessionID)
 		if cleanupErr != nil {
-			return nil, reviewForkPreservedError("open review tab and remove provisional manifest", errors.Join(err, cleanupErr), childKimchiID)
+			return nil, forkPreservedError("open review tab and remove provisional manifest", errors.Join(err, cleanupErr), childKimchiID)
 		}
-		return nil, reviewForkPreservedError("open review tab", err, childKimchiID)
+		return nil, forkPreservedError("open review tab", err, childKimchiID)
 	}
 	keepReservation = true
 	// The launcher may stamp the pane before NewTab returns. Reload before
@@ -245,7 +245,7 @@ func reviewSlug(sourceSlug, id string) string {
 	return prefix + suffix
 }
 
-func reviewForkPreservedError(action string, err error, childKimchiID string) error {
+func forkPreservedError(action string, err error, childKimchiID string) error {
 	return fmt.Errorf("%s: %w (forked conversation preserved; resume with kimchi -r %s)", action, err, childKimchiID)
 }
 

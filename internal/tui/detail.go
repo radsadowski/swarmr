@@ -39,6 +39,14 @@ func (m Model) renderDetail(width, height int) string {
 	if mf.Worktree.Base != "" {
 		field("base", mf.Worktree.Base)
 	}
+	// The session this one branched from, when it is a branch child.
+	if mf.BranchedFromSessionID != "" {
+		value := mf.BranchedFromSessionID
+		if src, ok := m.rowByID(mf.BranchedFromSessionID); ok {
+			value = src.Manifest.Slug + " (" + src.Manifest.Worktree.Branch + ")"
+		}
+		field("branched from", value)
+	}
 	// The remote PR link shows once one is known for the session
 	// branch: discovered through gh or seeded from the manifest cache.
 	if link := m.prLinks[mf.SessionID].url; link != "" {

@@ -133,13 +133,10 @@ type CreateOpts struct {
 	Description string
 }
 
-// Create prepares a session: worktree, branch, zellij tab, manifest.
-// It returns the manifest. The tab runs `swarmr launch <session-id>`,
-// which stamps zellij identity and starts the agent.
-//
-// Re-creating a slug that has a closed (dead) manifest in the same
-// project resumes the stored agent conversation and reuses the worktree.
-func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
+// prepare validates the request, creates or reuses the worktree, and
+// stages the manifest. It opens no tab and saves nothing. The caller
+// opens the tab and saves.
+func (m *Manager) prepare(o CreateOpts) (*manifest.Manifest, error) {
 	if o.AgentKind == "" {
 		o.AgentKind = "kimchi"
 	}
@@ -300,7 +297,20 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	// Launch command stored for the wrapper.
 	cmd := m.agentCmd(mf)
 	mf.Agent.Cmd = cmd
+	return mf, nil
+}
 
+// Create prepares a session: worktree, branch, zellij tab, manifest.
+// It returns the manifest. The tab runs `swarmr launch <session-id>`,
+// which stamps zellij identity and starts the agent.
+//
+// Re-creating a slug that has a closed (dead) manifest in the same
+// project resumes the stored agent conversation and reuses the worktree.
+func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
+	mf, err := m.prepare(o)
+	if err != nil {
+		return nil, err
+	}
 	// Tab: named, cwd at the worktree, running the launch wrapper with
 	// the absolute binary path (never a bare `swarmr` PATH lookup).
 	zjSession := os.Getenv("ZELLIJ_SESSION_NAME")
@@ -310,8 +320,8 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	}
 	tabID, err := m.driver.NewTab(zellij.NewTabOpts{
 		Session: zjSession,
-		Name:    slug,
-		Cwd:     wtPath,
+		Name:    mf.Slug,
+		Cwd:     mf.Worktree.Path,
 		Cmd:     tabCmd,
 	})
 	if err != nil {

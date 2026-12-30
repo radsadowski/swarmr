@@ -169,6 +169,22 @@ func TestReviewLinkRoundTripAndBackwardCompatibility(t *testing.T) {
 	}
 }
 
+func TestBranchedFromLinkRoundTrip(t *testing.T) {
+	s := NewStoreAt(t.TempDir())
+	m := testManifest(t, "branch-1")
+	m.BranchedFromSessionID = "source-1"
+	if err := s.Save(m); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load(m.ProjectKey(), m.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BranchedFromSessionID != "source-1" {
+		t.Fatalf("branch link = %q", got.BranchedFromSessionID)
+	}
+}
+
 func TestProjectKey(t *testing.T) {
 	// Deterministic: same input, same key.
 	if a := ProjectKey("/Users/x/projects/swarmr"); a != ProjectKey("/Users/x/projects/swarmr") {

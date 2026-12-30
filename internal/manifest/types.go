@@ -81,9 +81,13 @@ type Manifest struct {
 	Description string `json:"description,omitempty"`
 	// ReviewOfSessionID links a review child to its source swarmr session.
 	// Review children share the source worktree and never own its cleanup.
-	ReviewOfSessionID string   `json:"review_of_session_id,omitempty"`
-	Project           Project  `json:"project"`
-	Worktree          Worktree `json:"worktree"`
+	ReviewOfSessionID string `json:"review_of_session_id,omitempty"`
+	// BranchedFromSessionID records the session this one branched from. The
+	// link is informational only. Unlike a review child, a branch child owns
+	// its worktree and branch, including their cleanup.
+	BranchedFromSessionID string     `json:"branched_from_session_id,omitempty"`
+	Project               Project    `json:"project"`
+	Worktree              Worktree   `json:"worktree"`
 	// PullRequestURL is the last remote PR link known for the session
 	// branch. The dashboard records it when gh reports an open PR and
 	// keeps it until another PR replaces it, so the association with

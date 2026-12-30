@@ -18,6 +18,7 @@ func (m Model) renderHelp(height int) string {
 		{"space", "in the create form: open the fzf-style project/base picker"},
 		{"ctrl+r", "in the create form: fetch the remote branches"},
 		{"r", "review a session with Ponytail in a linked child"},
+		{"b", "branch a session: fork the conversation, cut a new branch"},
 		{"s", "send a prompt to the selected agent's pane"},
 		{"x", "stop the selected session, choose cleanup"},
 		{"o", "open the selected session's pull request in the browser"},

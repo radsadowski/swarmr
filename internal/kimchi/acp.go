@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"swarmr/internal/cmdlog"
 )
 
 const acpProtocolVersion = 1
@@ -85,6 +87,9 @@ type acpConnection struct {
 	stdin  *json.Encoder
 	stdout *json.Decoder
 	stderr lockedBuffer
+	// done records the result of the command. The command runs until
+	// the connection closes, so the entry stays open until then.
+	done func(cmdlog.Result)
 }
 
 type lockedBuffer struct {
@@ -174,9 +179,14 @@ func startACP(ctx context.Context) (*acpConnection, error) {
 		stdout: json.NewDecoder(stdout),
 	}
 	cmd.Stderr = &conn.stderr
+	// The recorder starts only after the process starts. A failure
+	// before that returns no entry, so no entry stays open.
+	done := cmdlog.Default().Begin(cmd, "")
 	if err := cmd.Start(); err != nil {
+		done(cmdlog.ResultFrom(err, "", ""))
 		return nil, fmt.Errorf("start Kimchi ACP: %w", err)
 	}
+	conn.done = done
 	return conn, nil
 }
 
@@ -231,8 +241,17 @@ func brokenPipeError(err error, stderr string) error {
 
 func (c *acpConnection) close() {
 	if c.cmd == nil || c.cmd.Process == nil {
+		// The process never started. The entry must not stay open.
+		if c.done != nil {
+			c.done(cmdlog.Result{ExitCode: -1})
+			c.done = nil
+		}
 		return
 	}
 	_ = c.cmd.Process.Kill()
 	_ = c.cmd.Wait()
+	if c.done != nil {
+		c.done(cmdlog.Result{ExitCode: -1})
+		c.done = nil
+	}
 }

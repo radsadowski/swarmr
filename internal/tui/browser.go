@@ -1,19 +1,31 @@
 package tui
 
 import (
+	"bytes"
 	"os/exec"
 	"runtime"
 
 	tea "charm.land/bubbletea/v2"
+
+	"swarmr/internal/cmdlog"
 )
 
 // openBrowser opens url in the default web browser. Zellij ties swarmr
 // to unix-like systems, so the choice is macOS open vs xdg-open.
 func openBrowser(url string) error {
+	var name string
 	if runtime.GOOS == "darwin" {
-		return exec.Command("open", url).Run()
+		name = "open"
+	} else {
+		name = "xdg-open"
 	}
-	return exec.Command("xdg-open", url).Run()
+	cmd := exec.Command(name, url)
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	done := cmdlog.Default().Begin(cmd, "")
+	err := cmd.Run()
+	done(cmdlog.ResultFrom(err, "", errb.String()))
+	return err
 }
 
 // openPRLink opens the selected session's remote PR link in the web

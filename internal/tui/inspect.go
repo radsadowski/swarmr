@@ -74,7 +74,7 @@ func (m Model) inspectMaxOffset() int {
 
 // inspectScreenTail returns the visible slice of the dump.
 func (m Model) inspectScreenTail() []string {
-	lines := strings.Split(strings.TrimRight(m.inspectScreen, "\\n"), "\\n")
+	lines := strings.Split(strings.TrimRight(m.inspectScreen, "\n"), "\n")
 	body := maxInt(m.heightC-8, 3)
 	end := len(lines) - m.inspectOffset
 	if end < 0 {
@@ -99,28 +99,28 @@ func (m Model) renderInspect(height int) string {
 	b.WriteString(m.theme.stateLabel(mf.Status.State))
 	b.WriteString("  " + pad(truncate(mf.Slug, 20), 20))
 	b.WriteString(m.theme.dim.Render(truncate(mf.Worktree.Branch, 28)))
-	b.WriteString("  " + m.theme.dim.Render(zellijDesc(mf)) + "\\n")
+	b.WriteString("  " + m.theme.dim.Render(zellijDesc(mf)) + "\n")
 	if mf.Description != "" {
-		b.WriteString(m.theme.dim.Render(truncate(mf.Description, maxInt(m.widthC-4, 10))) + "\\n")
+		b.WriteString(m.theme.dim.Render(truncate(mf.Description, maxInt(m.widthC-4, 10))) + "\n")
 	}
 
-	b.WriteString(strings.Repeat("─", maxInt(m.widthC-2, 10)) + "\\n")
+	b.WriteString(strings.Repeat("─", maxInt(m.widthC-2, 10)) + "\n")
 	for _, line := range m.inspectScreenTail() {
-		b.WriteString(strings.ReplaceAll(line, "\\t", "    ") + "\\n")
+		b.WriteString(strings.ReplaceAll(line, "\t", "    ") + "\n")
 	}
 
-	b.WriteString(strings.Repeat("─", maxInt(m.widthC-2, 10)) + "\\n")
-	b.WriteString(m.theme.header.Render("activity") + "\\n")
+	b.WriteString(strings.Repeat("─", maxInt(m.widthC-2, 10)) + "\n")
+	b.WriteString(m.theme.header.Render("activity") + "\n")
 	events := mf.Events
 	start := len(events) - 5
 	if start < 0 {
 		start = 0
 	}
 	if start >= len(events) {
-		b.WriteString(m.theme.dim.Render("no activity recorded yet (hooks write it; see `swarmr init`)") + "\\n")
+		b.WriteString(m.theme.dim.Render("no activity recorded yet (hooks write it; see `swarmr init`)") + "\n")
 	}
 	for _, e := range events[start:] {
-		b.WriteString(fmt.Sprintf("  %s  %s %s\\n",
+		b.WriteString(fmt.Sprintf("  %s  %s %s\n",
 			m.theme.dim.Render(e.At.Format("15:04:05")),
 			m.theme.project.Render(e.Event),
 			m.theme.dim.Render(truncate(strings.TrimSpace(e.Tool+" "+e.Reason), maxInt(m.widthC-30, 10))),

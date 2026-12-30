@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"swarmr/internal/cmdlog"
 )
 
 func gitRun(t *testing.T, dir string, args ...string) string {
@@ -530,5 +532,59 @@ func TestWorktreeAddNoTrack(t *testing.T) {
 	branch := strings.TrimSpace(gitRun(t, wt, "rev-parse", "--abbrev-ref", "HEAD"))
 	if branch != "swarmr/sess" {
 		t.Errorf("branch = %q, want swarmr/sess", branch)
+	}
+}
+
+func TestGitCommandsAreRecorded(t *testing.T) {
+	rec := cmdlog.New(50)
+	orig := cmdlog.Default()
+	cmdlog.SetDefault(rec)
+	t.Cleanup(func() { cmdlog.SetDefault(orig) })
+
+	r := initRepo(t)
+	if _, err := r.Branches(); err != nil {
+		t.Fatalf("Branches: %v", err)
+	}
+
+	entries := rec.Entries()
+	if len(entries) == 0 {
+		t.Fatal("the git command must be recorded")
+	}
+	last := entries[len(entries)-1]
+	if !strings.Contains(last.Command(), "for-each-ref") {
+		t.Errorf("the recorded command = %q, want the for-each-ref call", last.Command())
+	}
+	if last.Dir != r.Dir() {
+		t.Errorf("the recorded dir = %q, want %q", last.Dir, r.Dir())
+	}
+	if last.Running {
+		t.Error("the recorded command must not run after it finished")
+	}
+	if last.ExitCode != 0 {
+		t.Errorf("the recorded exit code = %d, want 0", last.ExitCode)
+	}
+}
+
+func TestFailedGitCommandRecordsTheExitCode(t *testing.T) {
+	rec := cmdlog.New(50)
+	orig := cmdlog.Default()
+	cmdlog.SetDefault(rec)
+	t.Cleanup(func() { cmdlog.SetDefault(orig) })
+
+	r := initRepo(t)
+	if err := r.DeleteBranch("does-not-exist"); err == nil {
+		t.Fatal("DeleteBranch must fail for a missing branch")
+	}
+
+	entries := rec.Entries()
+	if len(entries) == 0 {
+		t.Fatal("the failed git command must be recorded")
+	}
+	last := entries[len(entries)-1]
+	if last.ExitCode == 0 {
+		t.Errorf("the recorded exit code = %d, want a failure", last.ExitCode)
+	}
+	if last.Err == "" {
+		t.Error("the recorded entry must carry the error message")
 	}
 }

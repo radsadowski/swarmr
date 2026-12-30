@@ -42,6 +42,8 @@ func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
 		return m.openPRLink()
 	case "i":
 		return m.startInspect()
+	case "c":
+		return m.startConsole()
 	case "G":
 		return m.startGC()
 	case "/":

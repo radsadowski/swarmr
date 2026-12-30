@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"swarmr/internal/cmdlog"
 	"swarmr/internal/config"
 	"swarmr/internal/gc"
 	"swarmr/internal/gitutil"
@@ -118,6 +119,13 @@ type Model struct {
 	inspectScreen string
 	inspectOffset int
 
+	// console state: the recorded commands, the scroll offset, and the
+	// filter that hides the read-only commands. The offset counts the
+	// lines that are hidden from the bottom.
+	logs          *cmdlog.Recorder
+	consoleOffset int
+	consoleQuiet  bool
+
 	// output preview for the detail panel: the tail of the selected
 	// session's pane screen. previewFor is the session id the stored
 	// text belongs to; snapshots for other ids are dropped as stale.
@@ -149,6 +157,7 @@ func New(store *manifest.Store, driver zellij.Driver, mgr *session.Manager, cfg 
 		deps:            deps{store: store, driver: driver, mgr: mgr, cfg: cfg, projectRoot: projectRoot, prLookup: prlink.Lookup, openURL: openBrowser},
 		theme:           newTheme(cfg),
 		prLinks:         map[string]prEntry{},
+		logs:            cmdlog.Default(),
 		createInput:     newInput("session name, e.g. fix-login"),
 		createDescInput: newInput("what is this session for?"),
 		promptInput:     newInput("prompt to send to the agent, Enter to send"),
@@ -602,6 +611,28 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case modeConsole:
+		switch key {
+		case "j", "down":
+			return m.consoleScroll(1)
+		case "k", "up":
+			return m.consoleScroll(-1)
+		case "g":
+			return m.consoleTop()
+		case "G":
+			return m.consoleBottom()
+		case "x":
+			return m.consoleClear()
+		case "f":
+			m.consoleQuiet = !m.consoleQuiet
+			m.consoleOffset = 0
+			return m, nil
+		case "esc", "q", "c":
+			m.mode = modeList
+			return m, nil
+		}
+		return m, nil
+
 	case modeHelp:
 		m.mode = modeList
 		return m, nil
@@ -633,6 +664,8 @@ func (m Model) View() tea.View {
 		body = m.renderNotice(m.widthC, bodyHeight)
 	case modeInspect:
 		body = m.renderInspect(bodyHeight)
+	case modeConsole:
+		body = m.renderConsole(bodyHeight)
 	case modeCreate:
 		if m.pickOpen {
 			body = m.renderPicker(bodyHeight)
@@ -710,8 +743,10 @@ func (m Model) footer() string {
 		chips = [][]string{{"any", "key closes"}}
 	case modeInspect:
 		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"esc", "back"}}
+	case modeConsole:
+		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"x", "clear"}, {"f", "noise"}, {"c", "close"}}
 	default:
-		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"?", "help"}, {"q", "quit"}}
+		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"c", "console"}, {"?", "help"}, {"q", "quit"}}
 	}
 	var b strings.Builder
 	for i, c := range chips {

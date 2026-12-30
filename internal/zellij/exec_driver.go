@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"swarmr/internal/cmdlog"
 )
 
 // CwdBelongs reports whether cwd equals root or lies inside it (after
@@ -50,7 +52,10 @@ func (d *ExecDriver) run(args ...string) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
+	done := cmdlog.Default().Begin(cmd, "")
+	err := cmd.Run()
+	done(cmdlog.ResultFrom(err, out.String(), errb.String()))
+	if err != nil {
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = err.Error()

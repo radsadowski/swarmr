@@ -5,10 +5,13 @@
 package prlink
 
 import (
+	"bytes"
 	"context"
 	"os/exec"
 	"strings"
 	"time"
+
+	"swarmr/internal/cmdlog"
 )
 
 // lookupTimeout bounds one gh invocation. A network-less or hung gh must
@@ -20,7 +23,16 @@ const lookupTimeout = 10 * time.Second
 var run = func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
 	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = dir
-	return c.Output()
+	var out, errb bytes.Buffer
+	c.Stdout = &out
+	c.Stderr = &errb
+	done := cmdlog.Default().Begin(c, dir)
+	err := c.Run()
+	done(cmdlog.ResultFrom(err, out.String(), errb.String()))
+	if err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // Lookup returns the URL of the open pull request for the branch

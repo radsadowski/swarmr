@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"swarmr/internal/cmdlog"
 )
 
 // Repo is a git repository rooted at dir. All commands run with -C dir.
@@ -36,7 +38,10 @@ func git(dir string, args ...string) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
+	done := cmdlog.Default().Begin(cmd, dir)
+	err := cmd.Run()
+	done(cmdlog.ResultFrom(err, out.String(), errb.String()))
+	if err != nil {
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = err.Error()
@@ -58,7 +63,10 @@ func (r *Repo) gitExit(args ...string) (int, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
+	done := cmdlog.Default().Begin(cmd, r.dir)
+	err := cmd.Run()
+	done(cmdlog.ResultFrom(err, out.String(), errb.String()))
+	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return exitErr.ExitCode(), nil
@@ -311,7 +319,10 @@ func (r *Repo) Fetch() error {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
+	done := cmdlog.Default().Begin(cmd, r.dir)
+	err := cmd.Run()
+	done(cmdlog.ResultFrom(err, out.String(), errb.String()))
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("fetch timed out after %s", fetchTimeout)
 		}

@@ -111,7 +111,7 @@ func newSessionCmd() *cobra.Command {
 		Use:   "session",
 		Short: "List and manage agent sessions",
 	}
-	cmd.AddCommand(newSessionListCmd(), newSessionNewCmd(), newSessionCloseCmd(), newSessionStopCmd())
+	cmd.AddCommand(newSessionListCmd(), newSessionNewCmd(), newSessionCloseCmd(), newSessionStopCmd(), newSessionResurrectCmd())
 	return cmd
 }
 
@@ -284,6 +284,46 @@ func newSessionStopCmd() *cobra.Command {
 				return err
 			}
 			fmt.Printf("stopped %s (worktree kept)\n", mf.Slug)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&sessionSlug, "slug", "", "session slug")
+	cmd.Flags().StringVar(&sessionProject, "project", "", "project root (default: current repository)")
+	_ = cmd.MarkFlagRequired("slug")
+	return cmd
+}
+
+func newSessionResurrectCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "resurrect --slug <name>",
+		Short: "Bring a dead session back: worktree, branch, tab, resumed agent",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := resolveProject()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			store, err := manifest.NewStore()
+			if err != nil {
+				return err
+			}
+			mgr := session.New(store, zellij.NewExecDriver(), cfg)
+			mf, err := findBySlugCLI(store, root, sessionSlug)
+			if err != nil {
+				return err
+			}
+			mf, err = mgr.Resurrect(mf)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("resurrected %s\n", mf.Slug)
+			fmt.Printf("  branch:   %s\n", mf.Worktree.Branch)
+			fmt.Printf("  worktree: %s\n", mf.Worktree.Path)
+			fmt.Printf("  tab:      %d in zellij session %s\n", mf.Zellij.TabID, mf.Zellij.Session)
+			fmt.Printf("  agent:    %s\n", mf.Agent.Cmd)
 			return nil
 		},
 	}

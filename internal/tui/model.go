@@ -469,6 +469,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.note = "created " + msg.mf.Slug
 		return m, refreshCmd(m.deps)
 
+	case resurrectDoneMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			m.note = ""
+			return m, refreshCmd(m.deps)
+		}
+		m.err = nil
+		m.selected = msg.mf.SessionID
+		m.note = "resurrected " + msg.mf.Slug
+		return m, refreshCmd(m.deps)
+
 	case fetchDoneMsg:
 		if msg.err != nil {
 			m.err = msg.err
@@ -746,7 +757,12 @@ func (m Model) footer() string {
 	case modeConsole:
 		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"x", "clear"}, {"f", "noise"}, {"c", "close"}}
 	default:
-		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"c", "console"}, {"?", "help"}, {"q", "quit"}}
+		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}}
+		// Resurrect is offered only on a dead session.
+		if row, ok := m.selectedRow(); ok && row.Manifest.Status.State == manifest.StateDead {
+			chips = append(chips, []string{"R", "resurrect"})
+		}
+		chips = append(chips, []string{"/", "filter"}, []string{"c", "console"}, []string{"?", "help"}, []string{"q", "quit"})
 	}
 	var b strings.Builder
 	for i, c := range chips {

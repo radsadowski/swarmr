@@ -325,6 +325,202 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	return mf, nil
 }
 
+// Resurrect brings a dead session back. It opens a new zellij tab in the
+// session worktree and resumes the stored agent conversation. The
+// worktree and the branch are reused when they still exist. A missing
+// worktree is recreated on its branch. A missing branch is recreated
+// from its remote copy, or from the recorded base branch, or from the
+// repository default branch.
+//
+// Only a dead session can be resurrected. A live session is an error.
+func (m *Manager) Resurrect(mf *manifest.Manifest) (*manifest.Manifest, error) {
+	if mf.Status.State != manifest.StateDead {
+		return nil, fmt.Errorf("session %q is %s, not dead", mf.Slug, mf.Status.State)
+	}
+	root := mf.Project.Root
+	if root == "" {
+		return nil, fmt.Errorf("session %q has no project root", mf.Slug)
+	}
+	repo, err := gitutil.Open(root)
+	if err != nil {
+		return nil, fmt.Errorf("project %s: %w", root, err)
+	}
+	if _, err := m.lookPath("kimchi"); err != nil {
+		return nil, fmt.Errorf("kimchi not found on PATH: %w", err)
+	}
+	if mf.Agent.Kind == "" {
+		mf.Agent.Kind = "kimchi"
+	}
+	if mf.Agent.Kind != "kimchi" {
+		return nil, fmt.Errorf("unknown agent kind %q (day 1 supports kimchi)", mf.Agent.Kind)
+	}
+
+	wtPath := mf.Worktree.Path
+	if wtPath == "" {
+		wtPath = m.worktreePath(root, mf.Slug)
+	}
+	branch := mf.Worktree.Branch
+	if branch == "" {
+		branch = m.branchName(mf.Slug)
+	}
+
+	reason := "resurrected"
+	created := false
+	if _, err := os.Stat(wtPath); err != nil {
+		// The worktree is gone. Reattach the branch when it exists.
+		switch yes, berr := repo.BranchExists(branch); {
+		case berr != nil:
+			return nil, berr
+		case yes:
+			if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
+				return nil, fmt.Errorf("recreate worktree on %s: %w", branch, err)
+			}
+		default:
+			// No local branch. A remote branch restores the history.
+			remote, ok, rerr := remoteBranchRef(repo, branch)
+			if rerr != nil {
+				return nil, rerr
+			}
+			if ok {
+				if err := repo.CreateTrackingBranch(branch, remote); err != nil {
+					return nil, fmt.Errorf("restore branch %s from %s: %w", branch, remote.Label(), err)
+				}
+				if err := repo.WorktreeAddExisting(wtPath, branch); err != nil {
+					return nil, fmt.Errorf("recreate worktree on %s: %w", branch, err)
+				}
+				break
+			}
+			// No branch anywhere: cut a fresh one from the recorded
+			// base, or from the default branch.
+			baseRef, baseLabel, ferr := fallbackBase(repo, mf.Worktree.Base)
+			if ferr != nil {
+				return nil, ferr
+			}
+			if err := repo.WorktreeAdd(wtPath, branch, baseRef); err != nil {
+				return nil, fmt.Errorf("recreate branch %s from %s: %w", branch, baseLabel, err)
+			}
+			mf.Worktree.Base = baseLabel
+			reason = "resurrected (new branch from " + baseLabel + ")"
+		}
+		created = true
+	} else if ok, werr := isWorktree(repo, wtPath); werr != nil {
+		return nil, werr
+	} else if !ok {
+		return nil, fmt.Errorf("worktree path %s is not a git worktree: move that directory away first", wtPath)
+	}
+	if created {
+		if _, err := repo.EnsureGitignoreEntry(m.cfg.WorktreesDir + "/"); err != nil {
+			return nil, fmt.Errorf("update .gitignore: %w", err)
+		}
+	}
+	mf.Worktree.Path = wtPath
+	mf.Worktree.Branch = branch
+	// Keep the stored KimchiSessionID: it is what makes resume possible.
+	mf.Agent.Cmd = m.agentCmd(mf)
+	mf.Status = manifest.Status{State: manifest.StateIdle, Reason: reason, Since: time.Now().UTC()}
+
+	// Reopen the tab in this zellij session, or in the session the
+	// manifest recorded when swarmr runs outside zellij.
+	zjSession := os.Getenv("ZELLIJ_SESSION_NAME")
+	if zjSession == "" {
+		zjSession = mf.Zellij.Session
+	}
+	tabCmd, err := m.tabCmd(mf.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	tabID, err := m.driver.NewTab(zellij.NewTabOpts{
+		Session: zjSession,
+		Name:    mf.Slug,
+		Cwd:     wtPath,
+		Cmd:     tabCmd,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open tab: %w", err)
+	}
+	mf.Zellij = manifest.Zellij{Session: zjSession, TabID: tabID}
+	if err := m.store.Save(mf); err != nil {
+		return nil, err
+	}
+	return mf, nil
+}
+
+// isWorktree reports whether path is a registered worktree of repo.
+// A plain directory at the path is not a worktree, even when it sits
+// inside the repository tree.
+func isWorktree(repo *gitutil.Repo, path string) (bool, error) {
+	infos, err := repo.Worktrees()
+	if err != nil {
+		return false, err
+	}
+	want := resolvePath(path)
+	for _, info := range infos {
+		if resolvePath(info.Path) == want {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// resolvePath cleans a path and follows symlinks when it can.
+func resolvePath(path string) string {
+	path = filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
+
+// remoteBranchRef finds the remote copy of a branch. ok is false when no
+// remote holds the branch. Several remotes with the same branch name is
+// an error, because the choice would be a guess.
+func remoteBranchRef(repo *gitutil.Repo, branch string) (gitutil.BranchRef, bool, error) {
+	refs, err := repo.RemoteBranches()
+	if err != nil {
+		return gitutil.BranchRef{}, false, err
+	}
+	var matches []gitutil.BranchRef
+	for _, ref := range refs {
+		if ref.Name == branch {
+			matches = append(matches, ref)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return gitutil.BranchRef{}, false, nil
+	case 1:
+		return matches[0], true, nil
+	default:
+		labels := make([]string, 0, len(matches))
+		for _, ref := range matches {
+			labels = append(labels, ref.Label())
+		}
+		return gitutil.BranchRef{}, false, fmt.Errorf("branch %q is on several remotes: %s", branch, strings.Join(labels, ", "))
+	}
+}
+
+// fallbackBase resolves the branch a new session branch is cut from: the
+// recorded base branch when it still exists, the repository default
+// branch otherwise. It returns the git ref and the label for the manifest.
+func fallbackBase(repo *gitutil.Repo, recorded string) (string, string, error) {
+	if recorded != "" {
+		if ref, err := repo.ResolveBranch(recorded); err == nil {
+			if ref.IsRemote() {
+				return ref.Ref(), ref.Label(), nil
+			}
+			return ref.Name, ref.Label(), nil
+		}
+	}
+	def, err := repo.DefaultBranchRef()
+	if err != nil {
+		return "", "", err
+	}
+	if def.IsRemote() {
+		return def.Ref(), def.Label(), nil
+	}
+	return def.Name, def.Label(), nil
+}
+
 // agentCmd resolves the agent command line for a manifest from config.
 func (m *Manager) agentCmd(mf *manifest.Manifest) string {
 	if mf.Agent.Kind == "kimchi" && mf.Agent.KimchiSessionID != "" {

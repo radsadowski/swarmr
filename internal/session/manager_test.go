@@ -94,6 +94,35 @@ func TestSlug(t *testing.T) {
 	}
 }
 
+func TestCreateReportsProgressSteps(t *testing.T) {
+	root := initRepo(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	mgr, _, _ := newTestManager(t)
+
+	var steps []Step
+	mf, err := mgr.Create(CreateOpts{
+		Root:     root,
+		Slug:     "progress",
+		Progress: func(s Step) { steps = append(steps, s) },
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if mf.Slug != "progress" {
+		t.Fatalf("slug = %q, want progress", mf.Slug)
+	}
+
+	want := []Step{StepWorkspace, StepZellij, StepKimchi}
+	if len(steps) != len(want) {
+		t.Fatalf("steps = %v, want %v", steps, want)
+	}
+	for i := range want {
+		if steps[i] != want[i] {
+			t.Errorf("step %d = %q, want %q", i, steps[i], want[i])
+		}
+	}
+}
+
 func TestCreateSession(t *testing.T) {
 	root := initRepo(t)
 	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")

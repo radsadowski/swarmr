@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -24,6 +25,7 @@ const (
 	modeNotice
 	modeReview
 	modeConsole
+	modeCreating
 )
 
 // create-form field indexes.
@@ -65,14 +67,6 @@ func reportErr(err error) tea.Cmd {
 
 func openRepo(dir string) (*gitutil.Repo, error) {
 	return gitutil.Open(dir)
-}
-
-// createCmd runs the session manager off the update loop.
-func createCmd(d deps, o session.CreateOpts) tea.Cmd {
-	return func() tea.Msg {
-		mf, err := d.mgr.Create(o)
-		return createDoneMsg{mf: mf, err: err}
-	}
 }
 
 // fetchCmd runs a git fetch for a project off the update loop.
@@ -266,9 +260,11 @@ func (m Model) createFormKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cm
 	return m, nil
 }
 
-// submitCreate validates the name and starts creation. The command
-// resolves to a createDoneMsg, whose Update handler refreshes. Existing
-// mode attaches to the picked branch; new mode cuts a branch from it.
+// submitCreate validates the name and starts creation. The progress
+// modal opens at once and follows the steps on the progress channel.
+// The command resolves to a createDoneMsg, whose Update handler
+// refreshes. Existing mode attaches to the picked branch; new mode cuts
+// a branch from it.
 func (m Model) submitCreate() (tea.Model, tea.Cmd) {
 	name := m.createInput.Value()
 	if session.Slug(name) == "" {
@@ -296,8 +292,13 @@ func (m Model) submitCreate() (tea.Model, tea.Cmd) {
 	} else {
 		opts.Base = base
 	}
-	m.mode = modeList
-	return m, createCmd(m.deps, opts)
+	m.mode = modeCreating
+	m.createStep = ""
+	m.createErr = nil
+	m.createStart = time.Now()
+	m.createCh = make(chan session.Step, len(createStepOrder)+1)
+	ch := m.createCh
+	return m, tea.Batch(createCmd(m.deps, opts, ch), waitForCreateStep(ch))
 }
 
 // createProjectLabel renders the chosen project for the form.

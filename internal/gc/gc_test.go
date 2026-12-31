@@ -123,6 +123,51 @@ func TestCollectAndRemoveOrdinaryOrphan(t *testing.T) {
 	}
 }
 
+func TestRemoveOrphanWorktreeWithLocalChanges(t *testing.T) {
+	store, source, _ := linkedManifests(t)
+	orphan := filepath.Join(source.Project.Root, ".worktrees", "orphan")
+	runGit(t, source.Project.Root, "worktree", "add", "-b", "swarmr/orphan", orphan, "main")
+	if err := os.WriteFile(filepath.Join(orphan, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	item := Item{Kind: WorktreeKind, Label: "worktree orphan (no manifest)", Root: source.Project.Root, Path: orphan}
+	if err := Remove(store, item); err != nil {
+		t.Fatalf("Remove(dirty orphan): %v", err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Errorf("orphan still exists: %v", err)
+	}
+}
+
+func TestRemoveOrphanWorktreeMissingDir(t *testing.T) {
+	store, source, _ := linkedManifests(t)
+	orphan := filepath.Join(source.Project.Root, ".worktrees", "orphan")
+	runGit(t, source.Project.Root, "worktree", "add", "-b", "swarmr/orphan", orphan, "main")
+	if err := os.RemoveAll(orphan); err != nil {
+		t.Fatal(err)
+	}
+	item := Item{Kind: WorktreeKind, Label: "worktree orphan (no manifest)", Root: source.Project.Root, Path: orphan}
+	if err := Remove(store, item); err != nil {
+		t.Fatalf("Remove(missing orphan): %v", err)
+	}
+	repo, err := gitutil.Open(source.Project.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Errorf("orphan directory must be gone: %v", err)
+	}
+	wts, err := repo.Worktrees()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wt := range wts {
+		if samePath(wt.Path, orphan) {
+			t.Errorf("stale admin entry still listed: %+v", wt)
+		}
+	}
+}
+
 func linkedManifests(t *testing.T) (*manifest.Store, *manifest.Manifest, *manifest.Manifest) {
 	t.Helper()
 	root := t.TempDir()

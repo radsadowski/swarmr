@@ -111,6 +111,19 @@ type Model struct {
 	killTarget string
 	gcItems    []gc.Item
 	gcIndex    int
+	// gcMarked holds the item keys marked for one removal.
+	gcMarked map[string]bool
+	// Removal pass state: gcBusy while items are removing, gcQueue
+	// the items still to remove, gcLog the finished results.
+	gcBusy       bool
+	gcQueue      []gc.Item
+	gcCurrent    gc.Item
+	gcTotal      int
+	gcDone       int
+	gcFrame      int
+	gcLog        []gcLogEntry
+	gcSummary    string
+	gcSummaryErr bool
 
 	reviewRows  []Row
 	reviewIndex int
@@ -513,6 +526,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case gcProgressMsg:
+		return m.handleGCProgress(msg)
+
+	case gcTickMsg:
+		if m.gcBusy {
+			m.gcFrame++
+			return m, gcTickCmd()
+		}
+		return m, nil
+
 	case errMsg:
 		m.err = msg.err
 		return m, nil
@@ -580,11 +603,30 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case modeGC:
+		if m.gcBusy {
+			// The pass owns the modal; esc hides it and lets the
+			// pass finish in the background.
+			if key == "esc" || key == "q" {
+				return m.closeGC()
+			}
+			return m, nil
+		}
+		if m.gcFinished() {
+			switch key {
+			case "esc", "q", "enter":
+				return m.closeGC()
+			}
+			return m, nil
+		}
 		switch key {
 		case "j", "down":
 			return m.gcMove(1)
 		case "k", "up":
 			return m.gcMove(-1)
+		case " ", "space":
+			return m.gcToggle()
+		case "a":
+			return m.gcToggleAll()
 		case "enter":
 			return m.confirmGC()
 		case "esc", "q":
@@ -734,7 +776,14 @@ func (m Model) footer() string {
 	case modeKill:
 		chips = [][]string{{"↑↓", "choose"}, {"⏎", "confirm"}, {"esc", "cancel"}}
 	case modeGC:
-		chips = [][]string{{"↑↓", "select"}, {"⏎", "remove"}, {"esc", "cancel"}}
+		switch {
+		case m.gcBusy:
+			chips = [][]string{{"esc", "hide (removal continues)"}}
+		case m.gcFinished():
+			chips = [][]string{{"esc", "close"}}
+		default:
+			chips = [][]string{{"↑↓", "select"}, {"space", "mark"}, {"a", "all"}, {"⏎", "remove"}, {"esc", "cancel"}}
+		}
 	case modeReview:
 		chips = [][]string{{"↑↓", "source"}, {"⏎", "start"}, {"esc", "cancel"}}
 	case modeHelp:

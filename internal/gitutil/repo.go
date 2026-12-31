@@ -356,6 +356,12 @@ func (r *Repo) WorktreeRemove(path string) error {
 	return err
 }
 
+// WorktreeRemoveForce removes a dirty worktree and drops its admin entry.
+func (r *Repo) WorktreeRemoveForce(path string) error {
+	_, err := r.git("worktree", "remove", "--force", path)
+	return err
+}
+
 // WorktreePrune drops stale worktree administrative entries.
 func (r *Repo) WorktreePrune() error {
 	_, err := r.git("worktree", "prune")

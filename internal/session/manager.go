@@ -115,6 +115,19 @@ func (m *Manager) branchName(slug string) string {
 	return m.cfg.BranchPrefix + "/" + slug
 }
 
+// Step names one stage of Create. CreateOpts.Progress reports each
+// stage as it starts.
+type Step string
+
+const (
+	// StepWorkspace resolves the branch and adds the worktree.
+	StepWorkspace Step = "workspace"
+	// StepZellij opens the zellij tab for the session.
+	StepZellij Step = "zellij"
+	// StepKimchi saves the manifest and starts the Kimchi session.
+	StepKimchi Step = "kimchi"
+)
+
 // CreateOpts configures Create.
 type CreateOpts struct {
 	// Root is the project's main checkout.
@@ -131,6 +144,16 @@ type CreateOpts struct {
 	ExistingBranch gitutil.BranchRef
 	// Description is the user-given purpose, stored on the manifest.
 	Description string
+	// Progress, when set, receives each step as it starts. The steps
+	// come in this order: StepWorkspace, StepZellij, StepKimchi.
+	Progress func(Step)
+}
+
+// step reports a creation step to the Progress callback, when one is set.
+func (o CreateOpts) step(s Step) {
+	if o.Progress != nil {
+		o.Progress(s)
+	}
 }
 
 // Create prepares a session: worktree, branch, zellij tab, manifest.
@@ -171,6 +194,7 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	}
 
 	// Worktree: reuse when it exists, create when missing.
+	o.step(StepWorkspace)
 	wtPath := m.worktreePath(root, slug)
 	branch := m.branchName(slug)
 	// baseRef is the git commit-ish the session branch is cut from.
@@ -308,6 +332,7 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	o.step(StepZellij)
 	tabID, err := m.driver.NewTab(zellij.NewTabOpts{
 		Session: zjSession,
 		Name:    slug,
@@ -319,6 +344,9 @@ func (m *Manager) Create(o CreateOpts) (*manifest.Manifest, error) {
 	}
 	mf.Zellij = manifest.Zellij{Session: zjSession, TabID: tabID}
 
+	// The saved manifest is what the launch wrapper reads to start the
+	// agent, so the Kimchi session starts here.
+	o.step(StepKimchi)
 	if err := m.store.Save(mf); err != nil {
 		return nil, err
 	}

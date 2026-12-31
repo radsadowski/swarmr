@@ -99,6 +99,15 @@ type Model struct {
 	// createExisting is the branch mode: false cuts a new branch from
 	// the base choice, true attaches to an existing branch.
 	createExisting bool
+	// create progress modal state: createStep is the step the manager
+	// reported last, createCh the channel the wait command reads,
+	// createStart the time the create began (the modal shows the
+	// commands recorded since), and createErr the error of a failed
+	// create, which keeps the modal open until a key closes it.
+	createStep  session.Step
+	createCh    chan session.Step
+	createStart time.Time
+	createErr   error
 
 	pickOpen     bool
 	pickKind     int
@@ -474,12 +483,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, refreshCmd(m.deps)
 
+	case createProgressMsg:
+		if m.mode != modeCreating {
+			return m, nil
+		}
+		m.createStep = msg.step
+		return m, waitForCreateStep(m.createCh)
+
 	case createDoneMsg:
 		if msg.err != nil {
+			if m.mode == modeCreating {
+				// The modal stays open: the user reads the failed step
+				// and the error, then any key closes it.
+				m.createErr = msg.err
+				return m, nil
+			}
 			m.err = msg.err
+			m.errAt = time.Now()
 			return m, refreshCmd(m.deps)
 		}
+		m.err = nil
+		m.createErr = nil
+		if m.mode == modeCreating {
+			m.mode = modeList
+		}
 		m.note = "created " + msg.mf.Slug
+		m.noteAt = time.Now()
+		return m, refreshCmd(m.deps)
+
+	case resurrectDoneMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			m.note = ""
+			return m, refreshCmd(m.deps)
+		}
+		m.err = nil
+		m.selected = msg.mf.SessionID
+		m.note = "resurrected " + msg.mf.Slug
 		return m, refreshCmd(m.deps)
 
 	case fetchDoneMsg:
@@ -683,6 +723,17 @@ func (m Model) handleModeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		return m, nil
 
+	case modeCreating:
+		if m.createErr == nil {
+			// The create is in flight; a key must not interrupt it.
+			return m, nil
+		}
+		m.mode = modeList
+		m.err = m.createErr
+		m.errAt = time.Now()
+		m.createErr = nil
+		return m, refreshCmd(m.deps)
+
 	default:
 		return m.handleKey(key)
 	}
@@ -714,6 +765,8 @@ func (m Model) View() tea.View {
 		} else {
 			body = m.renderCreateForm(bodyHeight)
 		}
+	case modeCreating:
+		body = m.overlay(m.renderCreating(bodyHeight), bodyHeight)
 	case modePrompt:
 		body = m.overlay(m.renderPromptForm(bodyHeight), bodyHeight)
 	case modeFilter:
@@ -790,12 +843,23 @@ func (m Model) footer() string {
 		chips = [][]string{{"any", "key closes help"}}
 	case modeNotice:
 		chips = [][]string{{"any", "key closes"}}
+	case modeCreating:
+		if m.createErr != nil {
+			chips = [][]string{{"any", "key closes"}}
+		} else {
+			chips = [][]string{{"…", "creating"}}
+		}
 	case modeInspect:
 		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"esc", "back"}}
 	case modeConsole:
 		chips = [][]string{{"j/k", "scroll"}, {"g/G", "top/bottom"}, {"x", "clear"}, {"f", "noise"}, {"c", "close"}}
 	default:
-		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}, {"/", "filter"}, {"c", "console"}, {"?", "help"}, {"q", "quit"}}
+		chips = [][]string{{"n", "new"}, {"r", "review"}, {"s", "prompt"}, {"i", "inspect"}, {"x", "kill"}}
+		// Resurrect is offered only on a dead session.
+		if row, ok := m.selectedRow(); ok && row.Manifest.Status.State == manifest.StateDead {
+			chips = append(chips, []string{"R", "resurrect"})
+		}
+		chips = append(chips, []string{"/", "filter"}, []string{"c", "console"}, []string{"?", "help"}, []string{"q", "quit"})
 	}
 	var b strings.Builder
 	for i, c := range chips {

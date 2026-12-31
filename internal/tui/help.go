@@ -20,6 +20,7 @@ func (m Model) renderHelp(height int) string {
 		{"r", "review a session with Ponytail in a linked child"},
 		{"s", "send a prompt to the selected agent's pane"},
 		{"x", "stop the selected session, choose cleanup"},
+		{"R", "resurrect a dead session: worktree, branch, resumable kimchi session"},
 		{"o", "open the selected session's pull request in the browser"},
 		{"i", "inspect: live pane dump + activity timeline"},
 		{"c", "console: the commands that ran, with status and duration"},

@@ -48,6 +48,28 @@ func findRepoRoot(t *testing.T) string {
 	}
 }
 
+// runCreate runs the batch that submitCreate returns and returns the
+// result. The batch holds the create command and the progress wait
+// command; the create command runs first, so the progress channel is
+// closed when the wait command reads it.
+func runCreate(t *testing.T, cmd tea.Cmd) createDoneMsg {
+	t.Helper()
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("submitCreate must return a batch")
+	}
+	for _, c := range batch {
+		if c == nil {
+			continue
+		}
+		if done, ok := c().(createDoneMsg); ok {
+			return done
+		}
+	}
+	t.Fatal("no createDoneMsg in the batch")
+	return createDoneMsg{}
+}
+
 func TestCreateFlow(t *testing.T) {
 	root := initRepoDir(t)
 	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
@@ -66,14 +88,13 @@ func TestCreateFlow(t *testing.T) {
 	mm.createInput.SetValue("Fix Login!")
 	m3, cmd := mm.submitCreate()
 	mm = m3.(Model)
+	if mm.mode != modeCreating {
+		t.Fatalf("submit must open the progress modal, mode=%v", mm.mode)
+	}
 	if cmd == nil {
 		t.Fatal("submit must return a command")
 	}
-	msg := cmd()
-	done, ok := msg.(createDoneMsg)
-	if !ok {
-		t.Fatalf("expected createDoneMsg, got %T", msg)
-	}
+	done := runCreate(t, cmd)
 	if done.err != nil {
 		t.Fatalf("create failed: %v", done.err)
 	}
@@ -879,10 +900,7 @@ func TestCreateFormProjectBaseDesc(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("submit must return a command")
 	}
-	done, ok := cmd().(createDoneMsg)
-	if !ok {
-		t.Fatalf("expected createDoneMsg")
-	}
+	done := runCreate(t, cmd)
 	if done.err != nil {
 		t.Fatalf("create failed: %v", done.err)
 	}
@@ -960,10 +978,7 @@ func TestCreateFormAttachExistingBranch(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("submit must return a command")
 	}
-	done, ok := cmd().(createDoneMsg)
-	if !ok {
-		t.Fatalf("expected createDoneMsg")
-	}
+	done := runCreate(t, cmd)
 	if done.err != nil {
 		t.Fatalf("create failed: %v", done.err)
 	}

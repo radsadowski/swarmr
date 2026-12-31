@@ -93,6 +93,13 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
    # stop and remove the worktree, keep the branch
    swarmr session close --slug fix-login --cleanup remove
    ```
+8. To bring a dead session back, resurrect it. This reopens the tab, reuses the worktree and the branch when they still exist, and resumes the stored Kimchi conversation:
+
+   ```sh
+   swarmr session resurrect --slug fix-login
+   ```
+
+   In the dashboard, select a dead session and press `R`.
 
 ## 📖 Command reference
 
@@ -107,6 +114,7 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
 | `swarmr session new --slug <name>` | Create a session: worktree, branch, zellij tab, agent. Optional: `--project <root>`, `--agent <kind>` (default `kimchi`). |
 | `swarmr session close --slug <name>` | Stop a session and apply a cleanup choice: `--cleanup remove\|keep\|keep-branch` (default `keep`). |
 | `swarmr session stop --slug <name>` | Stop a session. Keep the worktree and the branch. |
+| `swarmr session resurrect --slug <name>` | Bring a dead session back: reuse the worktree and branch when they exist, resume the stored Kimchi conversation. |
 | `swarmr gc` | List stale manifests and orphaned worktrees. Removal runs in the dashboard: press `G`. |
 | `swarmr doctor` | Check the environment: zellij, kimchi, git, hook config, state dir. |
 
@@ -147,6 +155,8 @@ Every session manifest stores the current state. Hook events drive it:
 | `waiting` | the turn finished |
 | `error` | a tool or the run failed |
 | `dead` | session ended, or the zellij pane is gone |
+
+Press `R` on a dead session to resurrect it. `swarmr` reuses the worktree when it exists, recreates it on the session branch when the worktree is gone, and recreates the branch from its recorded base when the branch is gone too.
 
 Two known limits. `planning` is a heuristic trigger. `waiting` covers both a finished turn and a blocked approval.
 

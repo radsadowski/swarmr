@@ -356,17 +356,26 @@ func TestGcView(t *testing.T) {
 		t.Errorf("both item kinds expected: %+v", mm.gcItems)
 	}
 
-	// Enter removes the selected item only.
+	// Enter removes the selected item only, and the modal shows the log.
 	before := len(mm.gcItems)
-	m3, cmd := mm.confirmGC()
-	_ = m3
+	started, cmd := mm.confirmGC()
+	mm = started.(Model)
 	if cmd == nil {
 		t.Fatal("confirm must return a command")
 	}
-	if msg := cmd(); msg != nil {
-		if am, ok := msg.(actionMsg); ok && am.err != nil {
-			t.Fatalf("gc remove failed: %v", am.err)
-		}
+	if !mm.gcBusy {
+		t.Fatal("confirm must start the removal pass")
+	}
+	mm = driveGC(t, mm, cmd)
+	if mm.mode != modeGC || mm.gcBusy {
+		t.Fatalf("result log must stay open after the pass, mode=%v busy=%v", mm.mode, mm.gcBusy)
+	}
+	if box := mm.renderGC(20); !strings.Contains(box, "removed 1 item") {
+		t.Errorf("result log must show the summary: %q", box)
+	}
+	closed, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if closed.(Model).mode != modeList {
+		t.Error("esc must close the result log")
 	}
 	after, _ := gc.Collect(m.deps.store, m.deps.mgr, m.deps.cfg)
 	if len(after) != before-1 {
@@ -377,6 +386,314 @@ func TestGcView(t *testing.T) {
 	}
 	if !containsGCWorktree(after, "orphan") {
 		t.Errorf("the unselected item must remain: %+v", after)
+	}
+}
+
+// gcTestModel builds a model with one orphan worktree and dead manifests.
+func gcTestModel(t *testing.T, deadSlugs ...string) (Model, *manifest.Store, *fakeDriver, config.Config, string) {
+	t.Helper()
+	root := initRepoDir(t)
+	t.Setenv("ZELLIJ_SESSION_NAME", "sess-main")
+	store := manifest.NewStoreAt(t.TempDir())
+	drv := &fakeDriver{panes: map[string][]zellij.Pane{}}
+	cfg := config.Default()
+	m := New(store, drv, session.New(store, drv, cfg), cfg, root)
+
+	for _, slug := range deadSlugs {
+		mf := row(slug, "proj", slug, "z", "terminal_1", 1)
+		mf.Project.Root = root
+		mf.Worktree.Path = filepath.Join(root, ".worktrees", slug)
+		mf.Status.State = manifest.StateDead
+		mf.Status.Reason = "closed"
+		if err := store.Save(&mf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr := session.New(store, drv, cfg)
+	if _, err := mgr.Create(session.CreateOpts{Root: root, Slug: "orphan"}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range all {
+		if mf.Slug == "orphan" {
+			if err := store.Delete(mf.ProjectKey(), mf.SessionID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return m, store, drv, cfg, root
+}
+
+// gcTestIndex finds the gc item index whose label contains sub.
+func gcTestIndex(t *testing.T, items []gc.Item, sub string) int {
+	t.Helper()
+	for i, it := range items {
+		if strings.Contains(it.Label, sub) {
+			return i
+		}
+	}
+	t.Fatalf("no gc item for %q: %+v", sub, items)
+	return -1
+}
+
+// driveGC feeds the gc removal commands and their messages through
+// Update until the pass ends. Spinner ticks are dropped, because the
+// tick reschedules itself forever.
+func driveGC(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
+	var run func(tea.Cmd)
+	run = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		switch msg := c().(type) {
+		case nil:
+		case tea.BatchMsg:
+			for _, sub := range msg {
+				run(sub)
+			}
+		case gcTickMsg:
+			// The spinner tick reschedules itself; tests ignore it.
+		default:
+			next, nextCmd := m.Update(msg)
+			m = next.(Model)
+			run(nextCmd)
+		}
+	}
+	run(cmd)
+	return m
+}
+
+func TestGcMultiSelect(t *testing.T) {
+	m, store, drv, cfg, _ := gcTestModel(t, "dead-a", "dead-b")
+	m2, _ := m.handleKey("G")
+	mm := m2.(Model)
+	if mm.mode != modeGC {
+		t.Fatalf("G must open gc, mode=%v items=%d", mm.mode, len(mm.gcItems))
+	}
+	if len(mm.gcItems) != 3 {
+		t.Fatalf("expected 2 dead manifests + 1 orphan worktree, got %+v", mm.gcItems)
+	}
+
+	// a marks all items, a again clears the marks.
+	ma, _ := mm.handleModeKey(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	mm = ma.(Model)
+	if n := len(mm.gcMarkedItems()); n != 3 {
+		t.Fatalf("a must mark all items: %d", n)
+	}
+	ma2, _ := mm.handleModeKey(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	mm = ma2.(Model)
+	if n := len(mm.gcMarkedItems()); n != 0 {
+		t.Fatalf("a must clear the marks when all are marked: %d", n)
+	}
+
+	// space marks the two dead manifests.
+	for _, slug := range []string{"dead-a", "dead-b"} {
+		mm.gcIndex = gcTestIndex(t, mm.gcItems, slug)
+		mu, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeySpace})
+		mm = mu.(Model)
+	}
+	if n := len(mm.gcMarkedItems()); n != 2 {
+		t.Fatalf("space must mark 2 items: %d", n)
+	}
+	box := mm.renderGC(20)
+	if strings.Count(box, "[x] ") != 2 {
+		t.Errorf("render must mark 2 items: %q", box)
+	}
+	if !strings.Contains(box, "Enter removes the 2 marked items") {
+		t.Errorf("hint must show the marked count: %q", box)
+	}
+
+	// Enter starts the removal pass: the loader names the progress, and
+	// keys other than esc are ignored until the pass ends.
+	me, cmd := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	mm = me.(Model)
+	if cmd == nil {
+		t.Fatal("confirm must return a command")
+	}
+	if !mm.gcBusy {
+		t.Fatal("Enter must start the removal pass")
+	}
+	if box := mm.renderGC(20); !strings.Contains(box, "removing 1/2") {
+		t.Errorf("loader must name the progress: %q", box)
+	}
+	blocked, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !blocked.(Model).gcBusy || blocked.(Model).gcDone != 0 {
+		t.Error("Enter during the pass must not start a second pass")
+	}
+	mm = driveGC(t, mm, cmd)
+	if mm.gcBusy {
+		t.Error("pass must finish")
+	}
+	if mm.mode != modeGC {
+		t.Errorf("result log must stay open, mode=%v", mm.mode)
+	}
+	if len(mm.gcLog) != 2 {
+		t.Errorf("log must hold 2 results, got %d", len(mm.gcLog))
+	}
+	// The removed items leave the list at once; the cache is collected
+	// again when the pass ends.
+	if len(mm.gcItems) != 1 || !containsGCWorktree(mm.gcItems, "orphan") {
+		t.Errorf("gc list must refresh to the remaining item: %+v", mm.gcItems)
+	}
+	box = mm.renderGC(20)
+	if strings.Count(box, "✓ ") < 2 || !strings.Contains(box, "removed 2 items") {
+		t.Errorf("result log must list both removals: %q", box)
+	}
+	mc, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if mc.(Model).mode != modeList {
+		t.Error("esc must close the result log")
+	}
+	after, err := gc.Collect(store, session.New(store, drv, cfg), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || !containsGCWorktree(after, "orphan") {
+		t.Errorf("only the unmarked orphan worktree must remain: %+v", after)
+	}
+	if containsGCManifest(after, "dead-a") || containsGCManifest(after, "dead-b") {
+		t.Errorf("both marked dead manifests must be removed: %+v", after)
+	}
+}
+
+func TestGcMultiSelectContinuesAfterFailure(t *testing.T) {
+	m, store, drv, cfg, root := gcTestModel(t, "dead-a")
+	// A stale source with a live review refuses its own removal.
+	old := time.Now().UTC().Add(-2 * time.Hour)
+	source := row("source-stale", "proj", "source-stale", "z", "terminal_2", 2)
+	source.Project.Root = root
+	source.Worktree.Path = filepath.Join(root, ".worktrees", "source-stale")
+	source.Status = manifest.Status{State: manifest.StateWaiting, LastEventAt: old}
+	source.UpdatedAt = old
+	if err := store.Save(&source); err != nil {
+		t.Fatal(err)
+	}
+	child := row("source-stale-review", "proj", "source-stale-review", "z", "terminal_3", 3)
+	child.Project.Root = root
+	child.Worktree.Path = source.Worktree.Path
+	child.ReviewOfSessionID = source.SessionID
+	child.Status.State = manifest.StateWaiting
+	if err := store.Save(&child); err != nil {
+		t.Fatal(err)
+	}
+
+	m2, _ := m.handleKey("G")
+	mm := m2.(Model)
+	mm.gcIndex = gcTestIndex(t, mm.gcItems, "dead-a")
+	mt, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeySpace})
+	mm = mt.(Model)
+	mm.gcIndex = gcTestIndex(t, mm.gcItems, "source-stale")
+	mt2, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeySpace})
+	mm = mt2.(Model)
+
+	started, cmd := mm.confirmGC()
+	mm = started.(Model)
+	if cmd == nil {
+		t.Fatal("confirm must return a command")
+	}
+	mm = driveGC(t, mm, cmd)
+	if mm.gcBusy {
+		t.Fatal("pass must finish")
+	}
+	box := mm.renderGC(20)
+	if !strings.Contains(box, "removed 1 of 2") || !strings.Contains(box, "✗ ") {
+		t.Errorf("result log must report the partial removal: %q", box)
+	}
+	if !strings.Contains(box, "close review") {
+		t.Errorf("result log must name the review refusal: %q", box)
+	}
+	if !mm.gcSummaryErr {
+		t.Error("summary must be marked as failed")
+	}
+	mc, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	mm = mc.(Model)
+	after, err := gc.Collect(store, session.New(store, drv, cfg), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsGCManifest(after, "dead-a") {
+		t.Errorf("the clean manifest must be removed despite the refusal: %+v", after)
+	}
+	if !containsGCManifest(after, "source-stale") {
+		t.Errorf("the blocked source must remain: %+v", after)
+	}
+}
+
+func TestGcRemovesDirtyOrphanWorktree(t *testing.T) {
+	m, store, drv, cfg, root := gcTestModel(t)
+	// The orphan has no manifest, so its uncommitted change must not
+	// block its removal.
+	orphanWT := filepath.Join(root, ".worktrees", "orphan")
+	if err := os.WriteFile(filepath.Join(orphanWT, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m2, _ := m.handleKey("G")
+	mm := m2.(Model)
+	if len(mm.gcItems) != 1 || !containsGCWorktree(mm.gcItems, "orphan") {
+		t.Fatalf("expected only the orphan worktree, got %+v", mm.gcItems)
+	}
+	started, cmd := mm.confirmGC()
+	mm = started.(Model)
+	if cmd == nil {
+		t.Fatal("confirm must return a command")
+	}
+	mm = driveGC(t, mm, cmd)
+	if mm.gcBusy || mm.gcSummaryErr {
+		t.Fatalf("dirty orphan removal must succeed, busy=%v summary=%q", mm.gcBusy, mm.gcSummary)
+	}
+	if len(mm.gcItems) != 0 {
+		t.Errorf("gc list must be empty after the removal: %+v", mm.gcItems)
+	}
+	if _, err := os.Stat(orphanWT); !os.IsNotExist(err) {
+		t.Errorf("orphan worktree must be gone: %v", err)
+	}
+	after, err := gc.Collect(store, session.New(store, drv, cfg), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 0 {
+		t.Errorf("gc must be empty after the removal: %+v", after)
+	}
+}
+
+func TestGcEscapeDuringRemovalReportsOnList(t *testing.T) {
+	m, store, drv, cfg, _ := gcTestModel(t, "dead-a")
+	m2, _ := m.handleKey("G")
+	mm := m2.(Model)
+	mm.gcIndex = gcTestIndex(t, mm.gcItems, "dead-a")
+	me, cmd := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	mm = me.(Model)
+	if !mm.gcBusy {
+		t.Fatal("Enter must start the removal pass")
+	}
+	// Esc hides the modal while the pass keeps running in the background.
+	hidden, _ := mm.handleModeKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	mm = hidden.(Model)
+	if mm.mode != modeList {
+		t.Fatalf("esc must return to the list, mode=%v", mm.mode)
+	}
+	mm = driveGC(t, mm, cmd)
+	if mm.gcBusy {
+		t.Error("pass must finish in the background")
+	}
+	if mm.mode != modeList {
+		t.Errorf("the pass must not reopen the modal, mode=%v", mm.mode)
+	}
+	if mm.note != "removed 1 item" {
+		t.Errorf("note = %q, want removed 1 item", mm.note)
+	}
+	if time.Since(mm.noteAt) > time.Minute {
+		t.Error("noteAt must be set so the toast shows")
+	}
+	after, err := gc.Collect(store, session.New(store, drv, cfg), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsGCManifest(after, "dead-a") {
+		t.Errorf("the removed manifest must be gone: %+v", after)
 	}
 }
 

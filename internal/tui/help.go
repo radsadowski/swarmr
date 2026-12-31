@@ -24,7 +24,7 @@ func (m Model) renderHelp(height int) string {
 		{"o", "open the selected session's pull request in the browser"},
 		{"i", "inspect: live pane dump + activity timeline"},
 		{"c", "console: the commands that ran, with status and duration"},
-		{"G", "gc view: stale manifests, orphaned worktrees"},
+		{"G", "gc view: stale manifests, orphaned worktrees (space marks, a marks all)"},
 		{"/", "filter sessions by slug or project"},
 		{"q / esc", "quit (closes the floating pane)"},
 	}

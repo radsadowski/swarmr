@@ -188,10 +188,14 @@ func Remove(store *manifest.Store, it Item) error {
 		if err != nil {
 			return err
 		}
-		if err := repo.WorktreeRemove(it.Path); err != nil {
-			// Dirty worktrees refuse; prune stale admin entries anyway.
-			_ = repo.WorktreePrune()
-			return fmt.Errorf("remove %s: %w (uncommitted changes?)", it.Path, err)
+		// The worktree has no manifest, so no session owns its
+		// uncommitted changes. Remove it even when it is dirty.
+		if err := repo.WorktreeRemoveForce(it.Path); err != nil {
+			// A missing directory leaves only a stale admin entry.
+			if _, statErr := os.Stat(it.Path); os.IsNotExist(statErr) {
+				return repo.WorktreePrune()
+			}
+			return fmt.Errorf("remove %s: %w", it.Path, err)
 		}
 		return nil
 	}

@@ -115,7 +115,7 @@ Replace `0.1.1` with the next stable version. The script checks the code and pus
 | `swarmr session close --slug <name>` | Stop a session and apply a cleanup choice: `--cleanup remove\|keep\|keep-branch` (default `keep`). |
 | `swarmr session stop --slug <name>` | Stop a session. Keep the worktree and the branch. |
 | `swarmr session resurrect --slug <name>` | Bring a dead session back: reuse the worktree and branch when they exist, resume the stored Kimchi conversation. |
-| `swarmr gc` | List stale manifests and orphaned worktrees. Removal runs in the dashboard: press `G`. |
+| `swarmr gc` | List stale manifests and orphaned worktrees. Removal runs in the dashboard: press `G`, then `space` marks items and `Enter` removes them. |
 | `swarmr doctor` | Check the environment: zellij, kimchi, git, hook config, state dir. |
 
 ## 🧩 How it works
@@ -181,6 +181,6 @@ State directory: `$XDG_STATE_HOME/swarmr`, or `~/.local/state/swarmr` by default
 
 - Run `swarmr doctor` first. It prints one line per check with a fix hint for every failure.
 - Outside zellij, bare `swarmr` cannot open the floating pane. Use `swarmr tui` instead.
-- `swarmr gc` lists leftovers. Open the dashboard and press `G` to remove them. Every removal asks for confirmation first.
+- `swarmr gc` lists leftovers. Open the dashboard and press `G` to remove them. `space` marks several items and `a` marks all; `Enter` removes the marked items, or the cursor item when none are marked. Every removal asks for confirmation first.
 - The hook command never fails your agent. It always exits 0. It prints problems to stderr at most.
 - The default event set includes Kimchi extensions that Claude Code may not understand. When both agents share the settings file, use `swarmr init --minimal`.
